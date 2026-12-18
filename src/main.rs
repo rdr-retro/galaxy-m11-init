@@ -1673,6 +1673,11 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
     }
     vm.set_resource_provider(Box::new(resources));
     vm.set_status_bar(true);
+    // Barra de navegación blanca inferior (v15, componente
+    // SystemUI de la VM, no un APK de sistema: el port no tiene
+    // proceso SystemUI). Atrás/inicio/recientes funcionales; las
+    // apps se dibujan encima, la barra reserva su altura.
+    vm.set_nav_bar(true);
     vm.set_window_title("");
     let describe = |vm: &Vm, e: &android2_vm::VmError| match e {
         android2_vm::VmError::UncaughtException(h) => {
@@ -1819,7 +1824,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v14 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v15 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -1917,8 +1922,11 @@ fn run_launcher(fb: &mut Framebuffer) {
     // Umbral de arrastre: 12dp a la densidad del panel.
     let slop = 12.0 * density_for_width(fb.width);
     let status_h = 25.0 * density_for_width(fb.width);
+    // Barra de navegación: 48dp reservados abajo; un arrastre que
+    // empieza en ella no hace scroll de la app.
+    let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
     log(&format!(
-        "loop v14: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia",
+        "loop v15: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -1942,6 +1950,7 @@ fn run_launcher(fb: &mut Framebuffer) {
                     if let Some((px, py)) = press {
                         if !scrolling
                             && py > status_h
+                            && py < nav_top
                             && ((x - px).abs() > slop || (y - py).abs() > slop)
                         {
                             scrolling = true;
@@ -2071,7 +2080,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v14: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v15: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2112,7 +2121,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v14: PID 1 vivo, arranque directo al escritorio");
+    log("android2-rust init v15: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {

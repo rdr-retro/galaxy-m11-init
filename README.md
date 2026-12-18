@@ -25,11 +25,9 @@ Launcher original de Android 2.2 Froyo pintado en el teléfono.
   vibraciones de diagnóstico (v14); el error solo se pinta si
   algo falla.
 
-El código completo es `src/main.rs` en esta carpeta. Depende de los crates `android2-apk` y `android2-vm` del repo
-[android2-rust](https://github.com/rdr-retro/android2-rust), así que
-se compila dentro de ese workspace (en `crates/galaxy-m11-init`).
-Este repo guarda el código del init, las herramientas de instalación
-en `tools/` y la guía completa en `docs/galaxy-m11.md`.
+El código completo es `src/main.rs` en esta carpeta. Depende de
+los crates `android2-apk` y `android2-vm` de este mismo repo
+(`../apk`, `../vm`), así que se compila dentro del workspace.
 
 ## Compilar
 
@@ -54,20 +52,29 @@ preparan las herramientas de `tools/galaxy-m11/` en este repo
 2. Vbmeta con verificación desactivada y firmado (el vacío sin
    firmar lo rechaza Samsung con «No sign info»).
 3. Backup en TWRP y copia del boot original en la SD.
-4. TWRP → Install → zip `galaxy-m11-android2rust-twrp-v14.zip`
+4. TWRP → Install → zip `galaxy-m11-android2rust-twrp-v15.zip`
    (o la versión vigente). Sin wipe cache: el sistema vive en
    `/cache/android2rust`.
 5. Reiniciar y pulsar Power en el aviso de bootloader
    desbloqueado. Esperado: logo Samsung y directamente el escritorio
-   Froyo a pantalla completa, sin colores ni vibraciones.
+   Froyo a pantalla completa, sin colores ni vibraciones, con la
+   barra de navegación blanca abajo.
 
 El instalador parchea solo el ramdisk del boot (kernel Samsung
 intacto), corrige `skip_initramfs → want_initramfs` y verifica la
 escritura por SHA-256. Para volver: restaurar la copia del boot
 desde TWRP o flashear la ROM oficial por Odin.
 
-Guía completa, historial de versiones v1–v14 y riesgos:
+Guía completa, historial de versiones v1–v15 y riesgos:
 [`docs/galaxy-m11.md`](../../docs/galaxy-m11.md).
+
+## Repo propio
+
+Copia de este crate en
+<https://github.com/rdr-retro/galaxy-m11-init> (`main`), con la
+guía en `docs/galaxy-m11.md`. Ojo: el crate depende de `../apk`
+y `../vm` de android2-rust, así que se compila dentro de ese
+workspace; el repo propio es el escaparate del init.
 
 ## Avisos
 

@@ -139,8 +139,8 @@ comunidad para M115F, verificando hash y origen.
    - TWRP: Install > Install Image >
      `vbmeta-disabled-signed-m115f.img` > partición **vbmeta**, solo
      si TWRP la expone en la lista. Si no aparece, vía Odin.
-3. En TWRP: Install > `galaxy-m11-android2rust-twrp-v11.zip`
-   (el v11, no el v1-v10). **Sin wipe cache**: el sistema vive en
+3. En TWRP: Install > `galaxy-m11-android2rust-twrp-v15.zip`
+   (el v15, no el v1-v14). **Sin wipe cache**: el sistema vive en
    /cache o en la SD externa, un wipe cache se lo cargaría.
 4. Reiniciar y pulsar Power en el aviso de bootloader.
    Esperado: vibra 3 veces nada más arrancar (primera señal del
@@ -603,3 +603,65 @@ directo; en el log, línea `fps v14:` cada 5 s con presentados,
 eventos táctiles y tiempos medios de render/blit/commit.
 Sin probar en hardware todavía: falta esa línea del log de
 Raúl y su sensación de scroll/clic.
+
+## v15 barra de navegación (2026-12-18)
+
+Raúl pidió barra de navegación blanca inferior con botones
+negros atrás/inicio/recientes estilo la foto de su M11: flecha
+curva, casa y rectángulos solapados.
+
+Dónde vive: componente SystemUI de la VM, no un APK de sistema.
+El port no tiene proceso SystemUI ni infraestructura de APKs de
+sistema (sin PackageManager de sistema, sin ventana de sistema
+separada), así que un APK no encaja; la barra vive junto a la de
+estado y la cortina en `crates/vm/src/gui.rs`
+(`draw_nav_bar`/`nav_hit`/`draw_recents`) y la activa el init
+con `vm.set_nav_bar(true)`. Iconos dibujados por código propio
+(trazos), sin assets de Samsung copiados.
+
+Comportamiento:
+
+- Blanca, 48dp (96px en el M11), tres zonas iguales:
+  atrás izquierda, inicio centro, recientes derecha.
+- No tapa la app: el contenido se maqueta encima de la barra
+  (reserva su altura, como la barra de estado arriba). Menú de
+  opciones, teclado y diálogos también quedan encima; el toast
+  sube. Un arrastre que empieza en la barra no hace scroll.
+- Atrás = `press_back` (cierra recientes/diálogo/menú/teclado o
+  la actividad, en la raíz no hace nada). Inicio = `press_home`
+  (vuelta al Launcher). Funcionan también sobre diálogo, menú,
+  teclado, cortina y panel de recientes: la barra manda.
+- Recientes abre un panel sobre la barra con las actividades
+  que el usuario abrió de verdad (icono y nombre reales del
+  paquete, la de primer plano marcada); tocar una vuelve a
+  ella: si sigue en la pila se desapila hasta ella, si inicio/
+  atrás ya la destruyó se relanza por la vía normal de
+  startActivity. Límite honesto: el port tiene una sola pila de
+  actividades, no tareas retenidas como Android moderno; una
+  app relanzada desde recientes arranca de cero, no restaura su
+  estado anterior. Sin apps abiertas, el panel dice «Sin apps
+  recientes». Atrás o tocar fuera cierra el panel.
+- En host, `apk-run --nav` activa la barra y `--recents` abre el
+  panel, para capturas sin teléfono.
+
+Verificado en host 720×1560 densidad 2 con el Launcher Froyo
+real y apps reales del zip (Calculator/Music/Settings/Browser):
+capturas `galaxy-m11-v15-barra-navegacion-720x1560.png` y
+`galaxy-m11-v15-recientes-720x1560.png` revisadas visualmente
+(hotseat encima de la barra, iconos negros sobre blanco, panel
+de recientes con Calculator). Secuencia por clics en las
+coordenadas de la barra: abrir Calculator → inicio (vuelta al
+Launcher) → recientes (1 app) → tocar Calculator (relanzada) →
+atrás (cerrada, vuelta al Launcher). Tests: gui 34/34 (nuevo
+test de barra: geometría, contenido reservado, píxeles y
+clics), galaxy-m11-init 2/2. Init aarch64 musl estático
+compilado (6123856 bytes, sha256
+`74f3a46d503a35666660643e8f4d8e981a6a60b79a73bcdced10a9d155d66158`).
+Zip v15 (18631304 bytes, integridad `unzip -t` OK; frente al
+v14 solo cambian `system/android2rust-init` y el instalador,
+que ahora se anuncia y marca v15) sha256
+`ada8a29f4df607dcaf25c9d08195651b406286921fbd459a7d89498e9951c2a6`.
+Pasos: TWRP > Install > v15 > reiniciar > Power. Sin wipe
+cache. Esperado: escritorio directo con barra blanca abajo; en
+el log, línea `fps v15:` cada 5 s. Sin probar en hardware
+todavía: falta que Raúl la toque en el M11.
