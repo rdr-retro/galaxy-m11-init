@@ -1673,7 +1673,7 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
     }
     vm.set_resource_provider(Box::new(resources));
     vm.set_status_bar(true);
-    // Barra de navegación blanca inferior (v16, componente
+    // Barra de navegación blanca inferior (v17, componente
     // SystemUI de la VM, no un APK de sistema: el port no tiene
     // proceso SystemUI). Atrás/inicio/recientes funcionales; las
     // apps se dibujan encima, la barra reserva su altura.
@@ -1824,7 +1824,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v16 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v17 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -1926,7 +1926,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     // empieza en ella no hace scroll de la app.
     let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
     log(&format!(
-        "loop v16: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
+        "loop v17: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -1970,7 +1970,7 @@ fn run_launcher(fb: &mut Framebuffer) {
                     }
                 }
                 TouchEvent::Up(x, y) => {
-                    if let Some((_px, py)) = press.take() {
+                    if let Some((px, py)) = press.take() {
                         if scrolling {
                             // Inercia: velocidad media de los
                             // últimos 100 ms, acotada.
@@ -1989,10 +1989,25 @@ fn run_launcher(fb: &mut Framebuffer) {
                         } else if vm.swipe_vertical(py as i32, y as i32) {
                             log_fast("cortina conmutada");
                         } else {
-                            match vm.click_at(x as i32, y as i32) {
-                                Ok(Some(what)) => log_fast(&format!("click: {what}")),
-                                Ok(None) => {}
-                                Err(e) => log_fast(&format!("click bloqueado: {e:?}")),
+                            // A tap that starts on the navigation bar
+                            // clicks where the finger landed, not where
+                            // it lifted: lift-off drift (or a driver
+                            // reporting a stale/zero position on release)
+                            // must not move back/home/recents taps into
+                            // the app or off the bar entirely.
+                            let (cx, cy) = if py >= nav_top {
+                                (px as i32, py as i32)
+                            } else {
+                                (x as i32, y as i32)
+                            };
+                            match vm.click_at(cx, cy) {
+                                Ok(Some(what)) => {
+                                    log(&format!("click ({cx},{cy}) desde ({px:.0},{py:.0}) hasta ({x:.0},{y:.0}): {what}"))
+                                }
+                                Ok(None) => {
+                                    log(&format!("click ({cx},{cy}) desde ({px:.0},{py:.0}) hasta ({x:.0},{y:.0}): sin destino"))
+                                }
+                                Err(e) => log(&format!("click ({cx},{cy}) bloqueado: {e:?}")),
                             }
                             let _ = vm.refresh_adapters();
                         }
@@ -2080,7 +2095,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v16: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v17: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2121,7 +2136,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v16: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("android2-rust init v17: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {

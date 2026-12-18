@@ -682,3 +682,47 @@ que ahora se anuncia y marca v16) sha256
 `279b82272a66608403430bc1547b7357f92dfa54935cd367f4924e2f3b7521dc`.
 Pasos: TWRP > Install > v16 > reiniciar > Power. Sin wipe
 cache. Sin probar en hardware todavía.
+
+## v17 apps correctas desde all-apps + barra fiable (2026-12-18)
+
+Raúl probó v16 en el M11: en el Launcher tocaba cualquier app
+y solo abría el navegador; la flecha atrás no iba atrás y el
+botón casa no hacía nada.
+
+Causa raíz (reproducida en host 720x1560, sin tacto): no era el
+mapeo táctil. El constructor nativo
+`ComponentName(String,String)` nunca guardaba `mPackage`/
+`mClass`: en el dispatch de framework el brazo genérico
+`("<init>", _)` aparece antes que el brazo específico de
+ComponentName y lo sombreaba, dejándolo muerto. Todo intent del
+Launcher llegaba sin componente (MAIN/LAUNCHER implícito) y la
+resolución elegía el primer paquete con launcher por orden
+alfabético: `com.android.browser`. Por eso siempre el navegador,
+tocaras lo que tocaras. Arreglo: el brazo genérico de `<init>`
+ahora guarda los campos de `(String,String)` según la clase
+(ComponentName: mPackage/mClass; Account: name/type).
+
+Barra de navegación: en host atrás/casa/recientes ya funcionaban
+con clics exactos en la barra. En el init, un toque que empieza
+en la barra ahora hace clic donde cayó el dedo, no donde se
+levanta (la deriva al soltar o una posición obsoleta del driver
+al liberar no mueve el toque fuera de la barra), y cada clic se
+registra en el log persistente con coordenadas de bajada, subida
+y destino, para diagnosticar en hardware si algo sigue fallando.
+
+Verificado en host 720x1560 densidad 2 con `--nav` y clics
+reales: cajón -> Calculator (fila 1) abre Calculator, no Browser;
+atrás en barra cierra Calculator y vuelve; cajón -> Music abre
+Music; casa en barra vuelve al Launcher; recientes muestra 2
+apps. Captura `galaxy-m11-v17-calculator-720x1560.png` revisada
+visualmente. Tests android2-vm: todos pasan (gui 34/34 incluido).
+Init aarch64 musl estático compilado (6125112 bytes, sha256
+`b061cb7827ef27ac2fe1524236a1445534f8dcc5a3129c9a6f50a66af4b7578c`).
+Zip v17 (18647640 bytes, integridad `unzip -t` OK; frente al
+v16 solo cambian `system/android2rust-init` y el instalador,
+que ahora se anuncia y marca v17) sha256
+`1cb239e389babc2d8207a0d849d37001a5f563e33f6d5ac0a8ced000091aeb5b`.
+Pasos: TWRP > Install > v17 > reiniciar > Power. Sin wipe
+cache. Sin probar en hardware todavía: falta que Raúl la toque
+en el M11 (abrir Calculator/Music desde el cajón, atrás y casa
+desde la barra).
