@@ -1,0 +1,531 @@
+# android2-rust en Galaxy M11 (SM-M115F)
+
+## Kernel Samsung
+
+Fuente: https://opensource.samsung.com/uploadSearch?searchValue=m115f
+Paquetes publicados para SM-M115F (consultado 2026-12-18):
+
+- `M115FXXU3BVD1` — SM-M115F_SEA_RR_Opensource.zip (Android 11)
+- `M115FXXS5CWK3` — SM-M115F_SEA_12_Opensource.zip (Android 12, el último)
+- `M115FXXU2AUC1` — SM-M115F_CIS_QQ_Opensource.zip (Android 10)
+
+Kernel Linux 4.19 (plataforma SDM450/Snapdragon 450, Cortex-A53,
+Adreno 506, pantalla 720×1560), licencia GPL-2.0 como todo kernel
+Linux; Samsung lo publica por obligación GPL. No hace falta
+compilarlo: el zip TWRP no toca el kernel, solo el ramdisk del
+boot que ya lleva el teléfono. Compilarlo desde aquí sería
+posible (aarch64, defconfig de la plataforma msm8953/sdm450 del
+paquete) pero innecesario y arriesgado sin el boot.img stock para
+comparar. Drivers que usa este init: MDSS fbdev
+(`/dev/graphics/fb0`) y táctil evdev (`/dev/input/event*`,
+ABS_MT_POSITION_X/Y), ambos del kernel stock.
+
+## Init Rust
+
+`crates/galaxy-m11-init`: binario aarch64 musl estático
+(`android2rust-init`, ~4,8 MB) que como PID 1 monta
+/proc /sys /dev, abre fb0 y evdev, arranca el Launcher Froyo 2.2
+desde `/android2rust/apps/` (bind desde `/cache/android2rust`,
+sin cifrar; /data con FBE no se puede leer sin keymaster) y pinta
+320×480 escalado bilineal a 720×1560 con barra blanca. Tacto =
+clics, KEY_BACK = atrás. Nunca sale: error = página en pantalla
++ log en `/android2rust/init.log` y kmsg. Sin SQLite en este
+build (sin compilador C cruzado): favoritos no persisten.
+
+Compilar:
+`RUSTFLAGS="-C linker=rust-lld" cargo build --release -p galaxy-m11-init --target aarch64-unknown-linux-musl`
+
+## Paquete TWRP
+
+`galaxy-m11-android2rust-twrp.zip` (16 MB): al flashearlo en TWRP
+
+1. Copia previa del boot a `/sdcard/android2rust-backup-boot-<fecha>.img`
+   (y copia fija `android2rust-backup-boot.img`). Sin copia, aborta.
+2. Instala el sistema en `/cache/android2rust`. El v2 falló en
+   el M11 de Raúl (2026-12-18) con «no pude montar cache» tras
+   verificar la copia del boot; abortó sin escribir el boot.
+   Causa probable: v2 solo probaba `/dev/block/by-name/cache`
+   (y bootdevice) con `mount -t ext4` forzado, sin mirar si TWRP
+   ya tenía cache montada ni probar auto/f2fs ni las rutas
+   `platform/*/by-name`. El v3 prueba todo eso y, si cache sigue
+   sin montar, instala en la SD externa
+   (`/external_sd/android2rust`, montada de verdad: ahí cayó la
+   copia del boot). El init busca el sistema en ambos sitios:
+   cache por PARTNAME en sysfs (ext4/f2fs) y particiones de SD
+   externa mmcblk1p*/sd* (vfat/exfat/ext4/f2fs). Si el sistema
+   quedó en la SD, no sacarla: vive en ella.
+3. Parchea solo el ramdisk: `/init` pasa a ser android2rust-init
+   (original como `/init.stock`). Kernel intacto. El v3 falló en
+   el M11 de Raúl (2026-12-18) porque el ramdisk nuevo
+   (3665217 B) no cabía en el hueco original (1436454 B; boot v2,
+   kernel 12662011 B, page 2048) y abortó sin tocar el boot, con
+   el sistema ya instalado en `/cache/android2rust`. El v4
+   reconstruye la imagen boot completa con
+   `tools/galaxy-m11/repack-boot.sh`: desplaza second,
+   recovery_dtbo y dtb (byte a byte), actualiza `ramdisk_size`
+   y `recovery_dtbo_offset`, conserva el trailer
+   SEANDROIDENFORCE, alinea a page y verifica que la imagen
+   cabe en la partición boot (67108864 B en su M11; la imagen
+   pasa de ~14 MB a ~16,4 MB). Si no cabe o la cabecera no
+   encaja, aborta sin escribir. Repack probado en seco con
+   imagen v2 sintética de los tamaños exactos de su M11
+   (second/dtbo/dtb/trailer incluidos): secciones idénticas,
+   offsets y cabecera verificados parseando la salida; también
+   v0 y aborto por exceso de tamaño. Ojo: el parche de cabecera
+   usa printf octal, el `\x` de v3 no lo interpreta dash/busybox
+   de forma fiable.
+
+Requisitos: bootloader desbloqueado (Raúl lo tiene), TWRP
+instalado, vbmeta con verificación desactivada (si no, el boot
+parcheado no arranca: flashear vbmeta desactivado antes).
+
+## vbmeta desactivado
+
+Primer intento (2026-12-18): cabecera AVB sin firmar,
+algoritmo NONE. El bootloader Samsung lo rechazó en modo
+download: `partition vbmeta / Reason CUSTOM vbmeta /VBMETA :
+No sign info`, con OEM LOCK OFF. En Samsung el vbmeta custom
+tiene que llevar firma, aunque sea de test.
+
+Segundo intento, firmado con avbtool oficial AOSP
+(`external/avb`, rama lineage-21.0, avbtool 1.3.0) y la clave
+de test pública de AOSP `testkey_rsa4096.pem`:
+
+```bash
+python3 avbtool.py make_vbmeta_image --flags 3 \
+  --algorithm SHA256_RSA4096 --key testkey_rsa4096.pem \
+  --padding_size 4096 --output vbmeta.img
+python3 avbtool.py verify_image --image vbmeta.img \
+  --key testkey_rsa4096.pem
+# vbmeta: Successfully verified SHA256_RSA4096 vbmeta struct
+```
+
+`info_image`: libavb 1.0, header 256 B, auth 576 B, aux
+1088 B, clave pública sha1
+`2597c218aae470a130f61162feaae70afd97f011`, algoritmo
+SHA256_RSA4096, rollback 0, **flags 3** = hashtree
+desactivado + verificación desactivada, sin descriptores,
+tamaño 4096.
+
+- `vbmeta-disabled-signed-m115f.img` — sha256
+  `98960d1dd261dd41ef6be611dc3afa357fe08b5e475ce58f7f5329a264b25025`
+- `vbmeta-disabled-signed-m115f-odin-AP.tar` (ustar con
+  `vbmeta.img` en la raíz, para Odin) — sha256
+  `f40553a21b48dbe08fb770a501cd59466ec107e0748ff6d6fb668390b5aa635e`
+
+Aviso: sigue siendo un vbmeta sin descriptores, ahora
+firmado con clave de test pública. Desactiva la verificación
+de arranque y dm-verity, baja la seguridad del arranque, y el
+Android stock puede no arrancar con él hasta restaurar el
+vbmeta original (backup TWRP si lo incluía, o reflashear la
+ROM oficial por Odin). Riesgo: que el bootloader Samsung
+siga rechazándolo por no ser firma Samsung; con OEM LOCK OFF
+lo habitual en estos modelos es que acepte vbmeta firmado con
+clave de test. Si lo rechaza otra vez, alternativa: parchear
+los flags del vbmeta stock de su firmware oficial (hace falta
+su vbmeta.img stock) o usar el vbmeta desactivado de la
+comunidad para M115F, verificando hash y origen.
+
+## Pasos para Raúl
+
+1. En TWRP: Backup completo (boot, system, data y vbmeta si
+   TWRP lo expone) a la SD. Hecho por Raúl el 2026-12-18.
+2. Vbmeta, una de dos vías:
+   - Odin (vía Samsung habitual en el M115F): modo download
+     (Vol+ y Vol- con USB), Odin > casilla **AP** >
+     `vbmeta-disabled-signed-m115f-odin-AP.tar` > Start. Al terminar,
+     entrar directo en TWRP (Vol+ + Power), sin arrancar el
+     sistema stock entre medias.
+   - TWRP: Install > Install Image >
+     `vbmeta-disabled-signed-m115f.img` > partición **vbmeta**, solo
+     si TWRP la expone en la lista. Si no aparece, vía Odin.
+3. En TWRP: Install > `galaxy-m11-android2rust-twrp-v11.zip`
+   (el v11, no el v1-v10). **Sin wipe cache**: el sistema vive en
+   /cache o en la SD externa, un wipe cache se lo cargaría.
+4. Reiniciar y pulsar Power en el aviso de bootloader.
+   Esperado: vibra 3 veces nada más arrancar (primera señal del
+   init), luego 1 (pantalla abierta y colores), 2 (sistema
+   encontrado), 3 (Launcher) y escritorio
+   Froyo con barra blanca, tacto funcionando.
+5. Si se salta el vbmeta: el bootloader rechaza el boot
+   parcheado y no arranca el sistema (error de verificación /
+   vuelta a download o recovery). No se rompe nada: se flashea
+   el vbmeta y se repite.
+6. Si no arranca o pantalla negra: entrar en TWRP (Vol+ +
+   Power), Advanced > File Manager, y leer primero las etapas
+   (`/cache/android2rust/stage.txt` o
+   `/external_sd/android2rust-stage.txt`: última línea = hasta
+   dónde llegó) y luego el log completo
+   (`/cache/android2rust/init.log` y
+   `/external_sd/android2rust-init.log`). Si no hay ni etapas ni
+   log nuevos, el init no corrió o no montó almacenamiento. El
+   log dice cmdline, particiones, fb0/formato/stride, commit
+   MDSS, backlight, dmesg de display y panic. Foto de eso y
+   seguimos. Para volver:
+   TWRP > Install > Install Image >
+   `/external_sd/android2rust-backup-boot.img` en boot,
+   restaurar también el vbmeta original del backup y reiniciar.
+   Vuelta completa: ROM oficial por Odin (AP/BL/CP/CSC)
+   restaura boot y vbmeta stock.
+
+## Pantalla negra con v4 (2026-12-18) y v5
+
+Raúl flasheó el v4 (vbmeta firmado ya aceptado, instalador
+completo) y al arrancar: pantalla negra, sin logo ni error.
+Causa probable: el init pintaba en la memoria del framebuffer
+MDSS pero nunca hacía commit de pantalla
+(`MSMFB_DISPLAY_COMMIT`): en panel command-mode eso no presenta
+nada. Agravantes: sin unblank/backlight por sysfs, log solo en
+`/android2rust/init.log` (inexistente si el sistema no se
+encontraba), sin espera a dispositivos, sin alimentar watchdog
+y sin pintar nada si `render_gui` devolvía None.
+
+El v5 (init recompilado, instalador v4 con mejoras) añade:
+commit MDSS + FBIOPAN tras cada frame, unblank y backlight a
+máximo por sysfs, patrón de colores 3 s antes del Launcher,
+log persistente con fsync en cache y SD externa desde el
+primer instante (montadas aunque no haya sistema), espera a
+cache/fb0 hasta 10 s, SELinux a permisivo si viene enforcing,
+vibración de señal de vida, watchdog alimentado, latido y
+página de diagnóstico si no hay content view. El instalador
+aparta el log anterior como `android2rust-init-v4.log`, borra
+`/init` antes de copiar (por si era symlink) y verifica el
+boot leyéndolo de vuelta. Zip v5 sha256
+`a8c6f01082b3b0dcc7f97e33227f8a9e4336273693ac5cd810590b723491a55e`,
+init sha256
+`2cbdc440ce3da9891a63e2001e9f84d203294b8bb2d9f2bb813288c7b66e85dc`.
+Sin probar en hardware: el patrón y el log separan fallo de
+display de fallo de arranque en el siguiente intento.
+
+## El v5 no se pudo instalar sobre el v4 y v6 (2026-12-18)
+
+Raúl flasheó el v5 y el instalador abortó sin escribir el boot:
+«ramdisk no es cpio.gz» (ramdisk=3665230, el tamaño del ramdisk
+ya parcheado por v4, no el stock de 1436454). Causa: el
+instalador exigía extraer el ramdisk existente como si fuera el
+stock gzip para conservar sus archivos, y esa extracción falló
+sobre el boot ya parcheado. El teléfono quedó intacto, con el
+boot v4 y el sistema v5 ya copiado en `/cache/android2rust`.
+
+El v6 hace el instalador idempotente: la extracción del ramdisk
+actual es opcional y solo sirve para detectar el marcador
+`android2rust-version` de v3/v4/v5 y conservar `/init.stock` si
+sale; si falla, no aborta. El ramdisk nuevo se construye desde
+cero con lista explícita (`./init`, `./android2rust-version` y
+`./init.stock` si se rescató), porque `android2rust-init` no usa
+ningún archivo del ramdisk stock. Se verifica que el ramdisk
+generado descomprime y lista `init` antes de tocar el boot, y se
+mantienen copia previa verificada, repack completo y verificación
+leyendo de vuelta. Vale sobre boot stock, sobre v4/v5 y sobre sí
+mismo. Probado en seco con imágenes boot v2 sintéticas de ramdisk
+stock, ya parcheado y corrupto: en los tres casos ramdisk v6 +
+repack verificados, kernel/dtbo/dtb/trailer intactos. Mismo init
+que v5. Zip v6 sha256
+`6e6bf0c7ab9afb0ba6a19ac205e23e374785280776baffdddf024028e4966d8f`.
+
+## Riesgos y qué falta
+
+- No probado en hardware: primera vez que este init corre en un
+  M11 real. Puede fallar fbdev (si el kernel solo expone DRM),
+  el rango táctil, o el tamaño del ramdisk.
+- Sin boot.img stock aquí no se pudo verificar cabecera/ramdisk
+  del M115F de Raúl; el instalador lo comprueba en el teléfono y
+  aborta sin escribir si no encaja.
+- Sin red, sonido, sensores ni telefonía: es el sistema gráfico
+  con las apps del corpus, sobre el kernel Samsung.
+- Restauración siempre posible con la copia del boot o firmware
+  stock por Odin (modo download).
+
+## El v6 escribió el boot, verificación falsa y v7 (2026-12-18)
+
+Raúl flasheó el v6: repack OK (17197072 bytes), escribió el boot
+parcheado y la verificación de relectura falló («el boot leído no
+coincide»), sin restaurar automáticamente la copia. Reinició y
+pantalla negra igual que v4. Causa probable de la verificación:
+la imagen acaba en trailer SEANDROIDENFORCE de 16 bytes, su
+tamaño no es múltiplo de 4096, el instalador releía bloques de
+4096 de más y comparaba con `cmp -n`, opción que el BusyBox/
+Toybox de TWRP puede no soportar. Falso negativo: el boot v6
+probablemente quedó bien escrito y el fallo sigue siendo de
+arranque/display, sin log leído todavía.
+
+El v7 ataca las dos cosas:
+
+- Instalador: relectura de exactamente los bytes generados
+  (bloques completos + resto), `sync` y drop_caches, comparación
+  SHA-256 de generado contra releído (o cmp de archivos del
+  mismo tamaño exacto si TWRP no tiene sha256sum). Si de verdad
+  no coincide, restaura la copia previa automáticamente. Logs y
+  etapas del intento anterior se preservan en la SD con fecha
+  antes de borrar el sistema. Ramdisk con entradas sin `./`
+  (`init`, `android2rust-version`, `init.stock`, `dev/console`,
+  `dev/null`, `dev/kmsg`) y comprobación ELF del init.
+- Init recompilado: log temprano en memoria volcado al log
+  persistente al montar cache/SD (antes cmdline/montajes se
+  perdían), marcadores de etapa en
+  `/cache/android2rust/stage.txt` y
+  `/external_sd/android2rust-stage.txt`, vibraciones por etapa
+  (1 init vivo, 2 framebuffer, 3 Launcher, larga error), LED,
+  banner en consola, diagnóstico al log (cmdline, /proc/fb,
+  /sys/class/graphics, /dev/dri, backlight/leds, montajes y
+  dmesg filtrado de display), fb con fallback de stride/smem y
+  log de fix/var completos, primer commit MDSS registrado con
+  errno, patrón de 6 s con colores sólidos por segundo, commit
+  repetido y backlight reencendido cada segundo.
+
+Probado en seco: init aarch64 musl estático compilado, ramdisk
+newc simulado con init 0100755 y nodos dev, repack sobre boot v2
+sintético de tamaños M11 y relectura exacta con SHA-256
+coincidente sobre partición simulada con relleno. Sin probar en
+hardware. Zip v7 (16632647 bytes) sha256
+`eafacb00ba265141f53bf860cc8627aa5b01a38c1fbb724953aa91aae30e414e`,
+init sha256
+`2713eb31fb0c393fa83e3483faa7ca911ae10827f55641163d1e12d9e047678e`.
+
+## El v7 instaló sin error pero el init nunca corrió, y v8 (2026-12-18)
+
+Raúl flasheó el v7 sin error (tras liberar la SD de copias de
+boot de 67 MB acumuladas), reinició y se quedó en el logo
+normal, sin stage.txt ni log en cache ni SD. Es decir: el init
+nunca corrió o no pudo escribir nada. El ELF es aarch64 musl
+estático correcto y el ramdisk newc gzip con init 0755 en raíz
+se verificó en el instalador, así que el fallo está antes de
+ejecutar /init o en su primer instante.
+
+Causa probable principal: system-as-root legacy. El M11 salió
+con Android 10; en esos dispositivos el kernel recibe
+`skip_initramfs` y **ignora el ramdisk del boot**, montando
+system como raíz. Nuestro /init nunca se ejecuta y el Android
+stock (vbmeta desactivado vacío, data formateada por Raúl)
+se cuelga en el logo. Es el caso que Magisk resuelve con
+hexpatch del kernel `skip_initramfs -> want_initramfs`, más
+parches Samsung defex/PROCA/RKP que pueden bloquear un init
+no firmado. Agravantes en v4-v7: ramdisk construido desde
+cero (sin fstab/prop.default stock), id SHA-1 de cabecera sin
+actualizar y primera vibración tras montar almacenamiento
+(espera de hasta 10 s a cache), así que ni la señal de vida
+separaba «no corre» de «corre y se bloquea».
+
+El v8 ataca todo eso:
+
+- Helper nuevo `tools/galaxy-m11/bootpatch.rs` (Rust std,
+  aarch64 musl estático en el zip): diagnóstico de cabecera,
+  cmdline, formatos y presencia de skip_initramfs/defex/
+  PROCA/RKP en kernel/dtb; hexpatch estilo Magisk en kernel
+  crudo, dtb, recovery_dtbo y cmdline/extra_cmdline;
+  `androidboot.selinux=permissive` añadido a la cmdline;
+  repack completo desplazando secciones, actualizando
+  kernel_size/ramdisk_size/recovery_dtbo_offset y el id
+  SHA-1 como mkbootimg, trailer SEANDROIDENFORCE conservado.
+- Si el kernel es gzip y skip_initramfs no se ve en crudo, el
+  instalador lo descomprime, parchea y recomprime; si gzip
+  avisa (datos tras el stream), no recomprime y lo deja crudo.
+- Ramdisk sobre el stock completo si se encuentra (boot
+  actual o copia más antigua de la SD, gzip/lz4/cpio según
+  herramienta en TWRP), sustituyendo solo /init y conservando
+  el original como /init.stock; si no, desde cero con puntos
+  de montaje proc/sys/dev/cache/external_sd/android2rust/tmp.
+- Diagnóstico en `/external_sd/android2rust-diag-v8.txt`
+  (cmdline, formatos, parches aplicados, base del ramdisk).
+- Instalador poda las copias de boot con fecha conservando la
+  más antigua (stock): la SD se llenó con copias de 67 MB.
+- Init: primera señal inconfundible antes de hilos y de
+  montar almacenamiento: monta proc/sys/dev y vibra 3 veces.
+  Si vibra, el init corre; si no, sigue sin ejecutarse y el
+  diag de la SD dice si skip_initramfs estaba y se parcheó.
+
+Probado en seco: bootpatch x86_64 sobre boot v2 sintético de
+tamaños M11 con skip_initramfs en kernel/dtb/cmdline y
+patrones defex/PROCA (parcheados, id SHA-1 verificado contra
+hashlib, trailer y offsets correctos); kernel gzip sintético
+descomprimido/parcheado/recomprimido; init y bootpatch
+aarch64 musl estáticos compilados; sintaxis del instalador.
+Sin cpio en esta máquina no se simuló el cpio del instalador
+(en TWRP funcionó en v7). Sin probar en hardware. Zip v8
+(17935886 bytes) sha256
+`23df126952995dc9d0ca27b9341bbfc996f525b90866602d3e94bc794bddd4bc`,
+init sha256
+`da80d4babeae22ce69e13ede0b628dfd13d29b61bf277e4cc5263391d7cd4b4a`,
+bootpatch sha256
+`982cf306f0ffb2f241d1f4faaacb9002e43b8a0d324656a43e0933efcce33deb`.
+
+## El v8 vibró pero se quedó en el logo, y v9 (2026-12-18)
+
+Raúl flasheó el v8: al arrancar vibró 3 veces seguidas en el
+logo Samsung y ahí se quedó, sin stage.txt ni init.log (solo
+diag e install log del instalador). Es decir: el parche
+`skip_initramfs` funcionó y el init corre por primera vez en
+el M11, pero se atasca después de la primera señal y antes de
+escribir nada persistente. Causa probable: en v8 todo el
+almacenamiento se montaba en `early_mounts()` antes de abrir
+pantalla, y el marcador/log solo se escribían al final; un
+`mount` colgado (cache/SD sin responder), la espera a bloques
+o el desmontaje de cache si no había sistema dejaban el logo
+eterno sin pista. Agravantes: log temprano que se perdía si
+aún no había destino montado, nodos de bloque fiados a
+devtmpfs (que al montarse tapa los del ramdisk stock) y
+watchdog sin alimentar si el hilo principal se atascaba.
+
+El v9 reordena el arranque para que ninguna etapa pueda
+colgarse sin dejar rastro:
+
+- Pantalla antes que almacenamiento: montajes básicos
+  proc/sys/dev, fb0 temprano (espera máxima 5 s), vibración 1
+  y patrón de colores. Si ni colores se ven, es display.
+- Almacenamiento en hilo con timeout global de 30 s por
+  intento mientras se repinta el patrón; si vence o no hay
+  sistema, página de error en pantalla, vibración larga y
+  reintento cada 10 s. Nunca logo eterno.
+- Cada `mount` de cache/SD va en un hijo fork con timeout de
+  4 s: si el syscall se atasca se mata al hijo y el init
+  sigue vivo.
+- Cache y SD quedan montadas para log aunque ahí no esté el
+  sistema (v8 desmontaba), y stage.txt/log temprano se
+  vuelcan en cuanto algo monta, no al final.
+- Nodos de bloque creados desde sysfs (major:minor de
+  `/sys/class/block/*/dev`) si devtmpfs no los pobló;
+  particiones por PARTNAME, SD mmcblk1p*/mmcblk1/sd*.
+- Watchdog alimentado por hilo independiente, stdout y kmsg
+  no bloqueantes, evdev abierto con O_NONBLOCK.
+- Vibraciones: 3 init vivo, 1 pantalla+colores, 2 sistema
+  encontrado, 3 Launcher, larga error/reintento.
+
+Probado en seco: init aarch64 musl estático compilado
+(sha256 `62f41ddf797cd7874d414868d27f2a61e87b0ecb3008ecb59abfb24f3c4c9706`),
+instalador con sintaxis verificada, zip v9 integridad OK
+(sha256 `e35b40a491f35b3d92b74440ebb018433456a4b5aa1f6927af38c4a27dec680d`).
+Sin probar en hardware.
+
+## El v9 vibró 3 y solo logo, y v10 (2026-12-18)
+
+Raúl flasheó el v9: vibró 3 veces (init vivo) y se quedó en el
+logo Samsung, sin vibración de pantalla, sin colores y sin
+error pintado. Es decir, se atasca entre la primera señal y
+abrir/pintar fb0: candidatos `basic_mounts` (selinux/devpts/
+tmpfs), `console_banner` abriendo `/dev/tty0`, abrir watchdog,
+`wake_display` escribiendo sysfs de backlight, `open` de fb0
+sin O_NONBLOCK, `FBIOBLANK`/`FBIOPUT_VSCREENINFO` esperando al
+panel DSI ft8165, mmap, pintar 720x1560 píxeles con
+write_volatile uno a uno, o el commit MDSS esperando vsync.
+
+El v10 ataca la pantalla paso a paso, sin poder colgarse:
+
+- Almacenamiento acotado primero para log/stage persistente en
+  cache/SD antes de tocar pantalla; marker con errno exacto.
+- Sonda de pantalla en hijo fork con timeout de 20 s: espera
+  uevent sysfs fb0 (5 s), nodo con major:minor real de
+  `/sys/class/graphics/fb0/dev`, open O_NONBLOCK, FBIOGET con
+  errno, sin FBIOPUT si el modo ya tiene offset 0, mmap,
+  wake/backlight y commit. Si un paso se cuelga, se mata al
+  hijo, vibración larga y reintento; el último marker dice
+  dónde.
+- Vibraciones: 3 init, 1 montajes básicos, 2 log listo,
+  4 nodo fb0 existe, 5 open+ioctl+mmap ok, 6 colores+commit
+  ok, 2 sistema encontrado, 3 Launcher, larga error en el
+  paso siguiente a la última cuenta.
+- Colores con relleno rápido por filas, sin write_volatile
+  píxel a píxel; console_banner y watchdog después de colores;
+  montajes selinux/devpts/tmpfs con timeout en hijo fork.
+
+Probado en seco: init aarch64 musl estático compilado
+(sha256 `be5ead77edcf3bf3d44b67992448b0bb0fbd604e8cf94b8804b67140ee468e92`),
+instalador con sintaxis verificada, zip v10 integridad OK
+(17951010 bytes, sha256
+`6c7c0a968f97e206f210de2aaf7d64ba879b5c4cf62ba7c66364b084df5e55a2`).
+Sin probar en hardware.
+
+## El v10 pintó colores y error propio, y v11 (2026-12-18)
+
+Raúl flasheó el v10: vibró mucho, mostró colores y pintó la
+pantalla de error propia del init: excepción no capturada
+`ClassCastException: Landroid/app/Application; no es
+Lcom/android/launcher2/LauncherApplication;` en
+`Launcher.onCreate`. Es decir: pantalla, init, sistema y
+Launcher arrancan en el M11; falla solo instanciar la
+Application. Causa: la ruta de dispositivo instanciaba la
+subclase del manifiesto pero no registraba el runtime del
+paquete en la VM ni `set_application_handle`, así que
+`getApplication()` creaba una `android.app.Application`
+genérica y el cast de `Launcher.onCreate` moría. En host
+(`apk-run`) sí se registraba, por eso allí dibuja.
+
+El v11 iguala la ruta de dispositivo con host: registra el
+runtime completo de cada paquete (Application del manifiesto,
+actividades, servicios, DEX y recursos) para Launcher y resto
+de apps, `set_application_handle` antes de
+`Application.onCreate` y `push_root_activity` del Launcher.
+
+Verificado en host: `apk-run launcher2.apk` instancia
+`Lcom/android/launcher2/LauncherApplication;`,
+`Application.onCreate` ok, Launcher dibuja escritorio Froyo
+320×480. Tests vm/apk/galaxy-m11-init en verde; workspace solo
+falla el flaky conocido `executor_restart_service` de init en
+paralelo. Init aarch64 musl estático compilado (sha256
+`1fe5baf3ffbd1d57c3fdd950f2b5a64c1cc419ca3f86e9b48607f5645a6f91c5`),
+zip v11 integridad OK (17956936 bytes, sha256
+`d16f1c87310ca7236ca9fd18e7467bd6b022ccf355907f597554f50d76508aa7`).
+Sin probar en hardware todavía.
+
+## v12 aceleración (2026-12-18)
+
+El v11 arrancó en hardware (escritorio Froyo real) pero a ~2 fps.
+Causa medida en código: `blit` hacía bilineal en float con
+`put_pixel()` sobre los 720×1560 píxeles (1,12 M, bandas negras
+incluidas) en cada frame, escribiendo uno a uno en memoria
+write-combining del MDSS, y el bucle repintaba aunque el frame
+fuera idéntico. Bench en host x86 del mismo algoritmo:
+38,8 ms/frame viejo frente a 7,7 ms/frame nuevo (5×); en el
+Cortex-A53 con WC la ganancia esperada es mayor, pero el fps
+real en el M11 queda por medir con el contador del log.
+
+v12: blit solo viewport 720×1080, bilineal en punto fijo con
+mapa X precalculado, escritura u32 directa por filas, bandas
+negras una vez, dirty-rect entre frames (reloj/icono = blit
+pequeño), frames idénticos no se presentan, bucle a 16 ms y
+log `fps v12:` cada 5 s con presentados/s, saltados, render
+medio y blit medio.
+
+Aceleración GPU real (Adreno 506): investigada y no viable
+desde este init. Los blobs EGL/GLES de vendor son bionic y
+exigen linker Android + gralloc/HIDL; un binario musl estático
+no puede cargarlos. Mesa freedreno exige DRM/msm
+(`/dev/dri`), y el kernel Samsung expone MDSS fbdev + KGSL
+(`/dev/kgsl-3d0`), no DRM. El init v12 incluye sonda que deja
+en el log si abren kgsl/ion/dri y qué hay en vendor/egl, para
+confirmarlo en el teléfono. Vía futura si se quiere GPU: motor
+KGSL directo (ioctls + shaders Adreno) o arrancar el HAL de
+Android, ambos proyectos grandes; el blit software optimizado
+es la aceleración honesta de esta versión.
+
+Zip v12 sha256
+`387ea37a0aafb107387c6eff63a5581061e139233991f47dbad233d3fa40a8fe`.
+Pasos: TWRP > Install > v12 > reiniciar > Power. Sin wipe cache.
+
+## v13 pantalla completa y rendimiento (2026-12-18)
+
+El v12 seguía lento en hardware y el escritorio 320×480 iba
+escalado con bandas negras en el panel 720×1560. v13 renderiza
+a resolución nativa 720×1560 con densidad 2.0 (320 dpi, lógico
+360×780 dp): Launcher Froyo, barra blanca (25 dp = 50 px) y
+hotseat a pantalla completa, sin bandas ni escalado, tacto 1:1.
+Densidad coherente en inflación dp/sp, texto, iconos 48 dp,
+DisplayMetrics/Configuration y drawables por bucket. Host por
+defecto sigue 320×480 @1.0; apk-run gana `--size/--density`.
+
+Cuello real: render completo cada 16 ms aunque nada cambiara,
+más decodificar wallpaper e iconos de estado en cada frame.
+v13: `render_gui_if_needed` con huella del árbol+SystemUI+
+minuto (quieto = sin render), caché de wallpaper e iconos de
+barra, blit nativo memcpy por filas del dirty-rect, commit solo
+si cambió, log `fps v13:` cada 5 s. Bench host release con
+Launcher real: render 720×1560 252,9 → 25,9 ms/frame; loop
+quieto 0,21 ms/vuelta con 0 dibujados de 1000. Captura host
+720×1560 verificada visualmente; tests workspace en verde salvo
+flaky conocido de init en paralelo (26/26 en serie).
+
+Zip v13 (17970470 bytes) sha256
+`efc41e1b03c8c49149972286230d5a9db0cb55bd0b1e450a3a0c7c2ce9628927`.
+Init aarch64 musl estático sha256
+`5e658378b07eb4e92d2941fef0cd9bcf102493afd035d3ba53bb5f20a4bf1058`.
+Pasos: TWRP > Install > v13 > reiniciar > Power. Sin wipe cache.
+Sin probar en hardware: falta línea `fps v13` del log de Raúl.
