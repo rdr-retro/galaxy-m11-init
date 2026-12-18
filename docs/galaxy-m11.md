@@ -665,3 +665,20 @@ Pasos: TWRP > Install > v15 > reiniciar > Power. Sin wipe
 cache. Esperado: escritorio directo con barra blanca abajo; en
 el log, línea `fps v15:` cada 5 s. Sin probar en hardware
 todavía: falta que Raúl la toque en el M11.
+
+## v16 flecha atrás sin círculo (2026-12-18)
+
+Raúl pidió quitar el círculo de la flecha hacia atrás de la
+barra de navegación blanca: ahora es una flecha recta negra
+apuntando a la izquierda, sin arco. Solo cambia ese dibujo en
+`draw_nav_bar` (crates/vm/src/gui.rs); resto igual que v15.
+Captura host 720x1560 del Launcher Froyo real con `--nav`:
+`galaxy-m11-v16-barra-navegacion-720x1560.png`, recorte de la
+barra revisado visualmente (flecha recta, casa y recientes
+negros sobre blanco). Init aarch64 musl estático recompilado.
+Zip v16 (18645926 bytes, integridad `unzip -t` OK; frente al
+v15 solo cambian `system/android2rust-init` y el instalador,
+que ahora se anuncia y marca v16) sha256
+`279b82272a66608403430bc1547b7357f92dfa54935cd367f4924e2f3b7521dc`.
+Pasos: TWRP > Install > v16 > reiniciar > Power. Sin wipe
+cache. Sin probar en hardware todavía.
