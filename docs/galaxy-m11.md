@@ -726,3 +726,37 @@ Pasos: TWRP > Install > v17 > reiniciar > Power. Sin wipe
 cache. Sin probar en hardware todavía: falta que Raúl la toque
 en el M11 (abrir Calculator/Music desde el cajón, atrás y casa
 desde la barra).
+
+## v18 sin content view tras Music + bootanimation Froyo (2026-12-18)
+
+Raúl probó v17 en el M11 y salió la pantalla de error
+«Launcher arrancó pero no hay content view». Reproducido en host
+720x1560: abrir Music y pulsar atrás. MusicBrowserActivity es un
+trampolín: arranca ArtistAlbumBrowserActivity y se cierra a sí
+misma con finish() mientras la otra ya está encima. Nuestro
+finish() solo marcaba finishing y dejaba el registro muerto en
+la pila; atrás caía en esa actividad sin setContentView y el
+render devolvía NoContent para siempre. Arreglo: finish() en
+actividad no-raíz y no-cima la destruye y la saca de la pila,
+como Android real; y si el primer plano queda sin content view,
+el render descarta la actividad muerta y restaura la anterior
+en vez de error eterno. El init además pone el intent
+MAIN/LAUNCHER con componente en la raíz, igual que apk-run.
+
+Bootanimation original Android 2.2 pedida por Raúl: mask+shine
+sin modificar de framework-res.apk de la imagen oficial
+android-2.2_r03 (FRF91), Apache 2.0, NOTICE y sha256 en
+crates/galaxy-m11-init/assets/. Hilo propio con su fd del fb
+mientras boot() arranca el Launcher: logo 512x128 centrado sobre
+negro en 720x1560, barrido shine 1,6 s a ~30 fps, parada con
+join en cuanto el Launcher está listo, sin duración mínima.
+
+Verificado en host 720x1560 densidad 2 con barra: cajón ->
+Music -> atrás vuelve al Launcher (antes sin content view),
+cajón de nuevo operativo, casa vuelve. Tests android2-vm en
+verde. Init aarch64 musl estático 6140904 bytes sha256
+8d468341e72335d4f5316e980f4d9160349d3fbef9c11af87a3ed17e16b0ead3.
+Zip v18 18659230 bytes, unzip -t OK, sha256
+f268b9516339d0abbf557ccdb91da1aa3077f5eb347036690964a7e99747a101.
+Pasos: TWRP > Install > v18 > reiniciar > Power. Sin wipe
+cache. Sin probar en hardware todavía.

@@ -1673,7 +1673,7 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
     }
     vm.set_resource_provider(Box::new(resources));
     vm.set_status_bar(true);
-    // Barra de navegación blanca inferior (v17, componente
+    // Barra de navegación blanca inferior (v18, componente
     // SystemUI de la VM, no un APK de sistema: el port no tiene
     // proceso SystemUI). Atrás/inicio/recientes funcionales; las
     // apps se dibujan encima, la barra reserva su altura.
@@ -1720,6 +1720,51 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
         &[act, app],
     )
     .map_err(|e| describe(&vm, &e))?;
+    // Launch intent MAIN/LAUNCHER con componente, igual que
+    // apk-run en host: el init no lo ponía y getIntent() en la
+    // raíz difería entre host y dispositivo.
+    {
+        let intent = vm
+            .alloc_object("Landroid/content/Intent;")
+            .map_err(|e| describe(&vm, &e))?;
+        let action = vm.alloc_string("android.intent.action.MAIN");
+        let _ = vm.call_instance(
+            intent,
+            "<init>",
+            "(Ljava/lang/String;)V",
+            &[intent, action],
+        );
+        let cat = vm.alloc_string("android.intent.category.LAUNCHER");
+        let _ = vm.call_instance(
+            intent,
+            "addCategory",
+            "(Ljava/lang/String;)Landroid/content/Intent;",
+            &[intent, cat],
+        );
+        let pkg_h = vm.alloc_string(&package);
+        let cls_h = vm.alloc_string(&qualified);
+        let comp = vm
+            .alloc_object("Landroid/content/ComponentName;")
+            .map_err(|e| describe(&vm, &e))?;
+        let _ = vm.call_instance(
+            comp,
+            "<init>",
+            "(Ljava/lang/String;Ljava/lang/String;)V",
+            &[comp, pkg_h, cls_h],
+        );
+        let _ = vm.call_instance(
+            intent,
+            "setComponent",
+            "(Landroid/content/ComponentName;)Landroid/content/Intent;",
+            &[intent, comp],
+        );
+        let _ = vm.call_instance(
+            act,
+            "setIntent",
+            "(Landroid/content/Intent;)V",
+            &[act, intent],
+        );
+    }
     let bundle = vm
         .alloc_object("Landroid/os/Bundle;")
         .map_err(|e| describe(&vm, &e))?;
@@ -1824,7 +1869,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v17 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v18 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -1873,6 +1918,141 @@ fn run() {
     run_launcher(&mut fb);
 }
 
+/// Bootanimation original Android 2.2 (v18): mask + shine de
+/// framework-res Froyo (assets/NOTICE, Apache 2.0) en un hilo,
+/// mientras boot() registra apps y arranca el Launcher en el
+/// hilo principal. Se detiene en cuanto el Launcher está listo:
+/// sin duración mínima, no alarga el arranque. Hilo con su
+/// propio fd/mmap del fb; al parar se hace join antes de pintar
+/// el escritorio, así nunca hay dos escritores a la vez.
+struct BootAnimation {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl BootAnimation {
+    fn start(width: usize, height: usize) -> BootAnimation {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let handle = std::thread::spawn(move || {
+            if let Err(e) = boot_animation_loop(width, height, &flag) {
+                log(&format!("bootanimation no disponible: {e}"));
+            }
+        });
+        BootAnimation {
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn stop(&mut self) {
+        self.stop
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn boot_animation_loop(
+    width: usize,
+    height: usize,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    let mask = android2_vm::png::decode_png(include_bytes!("../assets/android-logo-mask.png"))?;
+    let shine =
+        android2_vm::png::decode_png(include_bytes!("../assets/android-logo-shine.png"))?;
+    // Escala entera según densidad: 720px -> x2 (logo 512x128),
+    // como el original centrado sobre negro.
+    let scale = ((width as f32 / 360.0).round() as usize).clamp(1, 3);
+    let (lw, lh) = (mask.width * scale, mask.height * scale);
+    let (sw, _sh) = (shine.width * scale, shine.height * scale);
+    if lw > width || lh > height {
+        return Err(format!("logo {lw}x{lh} no cabe en {width}x{height}"));
+    }
+    // Bilineal una vez: alfa del logo = luminancia de la máscara
+    // (letras blancas sobre negro), shine RGB escalado.
+    let sample = |img: &android2_vm::png::PngImage, x: f32, y: f32| -> [f32; 3] {
+        let x = x.clamp(0.0, (img.width - 1) as f32);
+        let y = y.clamp(0.0, (img.height - 1) as f32);
+        let (x0, y0) = (x as usize, y as usize);
+        let (x1, y1) = (
+            (x0 + 1).min(img.width - 1),
+            (y0 + 1).min(img.height - 1),
+        );
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let px = |xx: usize, yy: usize| {
+            let p = img.pixels[yy * img.width + xx];
+            [
+                ((p >> 16) & 0xff) as f32,
+                ((p >> 8) & 0xff) as f32,
+                (p & 0xff) as f32,
+            ]
+        };
+        let (a, b, c, d) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+        let mut out = [0f32; 3];
+        for i in 0..3 {
+            out[i] = a[i] * (1.0 - fx) * (1.0 - fy)
+                + b[i] * fx * (1.0 - fy)
+                + c[i] * (1.0 - fx) * fy
+                + d[i] * fx * fy;
+        }
+        out
+    };
+    let mut alpha = vec![0f32; lw * lh];
+    for y in 0..lh {
+        for x in 0..lw {
+            let c = sample(
+                &mask,
+                x as f32 / scale as f32,
+                y as f32 / scale as f32,
+            );
+            alpha[y * lw + x] = (c[0] + c[1] + c[2]) / (3.0 * 255.0);
+        }
+    }
+    let mut shine_rgb = vec![[0f32; 3]; sw * lh];
+    for y in 0..lh {
+        for x in 0..sw {
+            shine_rgb[y * sw + x] = sample(
+                &shine,
+                x as f32 / scale as f32,
+                y as f32 / scale as f32,
+            );
+        }
+    }
+    let mut fb = Framebuffer::open()?;
+    let (x0, y0) = ((width - lw) / 2, (height - lh) / 2);
+    let mut frame = vec![0xff00_0000u32; width * height];
+    fb.blit(&frame);
+    log(&format!(
+        "bootanimation Froyo original: logo {lw}x{lh} centrado en {width}x{height}"
+    ));
+    let start = std::time::Instant::now();
+    // Barrido completo cada 1,6 s a ~30 fps, como el original
+    // (12 fps en 2010; aquí sobra CPU y se ve fluido).
+    while !stop.load(Ordering::Relaxed) {
+        let phase = (start.elapsed().as_millis() % 1600) as f32 / 1600.0;
+        let offset = (phase * sw as f32) as usize % sw;
+        for y in 0..lh {
+            for x in 0..lw {
+                let a = alpha[y * lw + x];
+                let s = shine_rgb[y * sw + (x + offset) % sw];
+                let (r, g, b) = (
+                    (s[0] * a) as u32,
+                    (s[1] * a) as u32,
+                    (s[2] * a) as u32,
+                );
+                frame[(y0 + y) * width + x0 + x] =
+                    0xff00_0000 | (r << 16) | (g << 8) | b;
+            }
+        }
+        fb.blit_rect(&frame, (x0, y0, x0 + lw, y0 + lh));
+        std::thread::sleep(Duration::from_millis(33));
+    }
+    Ok(())
+}
+
 fn run_launcher(fb: &mut Framebuffer) {
     let mut watchdog = open_watchdog();
     if let Some(mut wd) = watchdog.take() {
@@ -1883,7 +2063,13 @@ fn run_launcher(fb: &mut Framebuffer) {
     }
     marker("04-cargando-launcher");
     let mut touch = Touch::open();
-    let mut vm = match boot(fb.width, fb.height) {
+    // Bootanimation Froyo mientras boot() termina de arrancar;
+    // se para y se espera (join) antes de pintar escritorio o
+    // error, sin alargar el arranque.
+    let mut bootanim = BootAnimation::start(fb.width, fb.height);
+    let boot_result = boot(fb.width, fb.height);
+    bootanim.stop();
+    let mut vm = match boot_result {
         Ok(vm) => vm,
         Err(e) => {
             marker("ERROR-arranque-launcher");
@@ -1926,7 +2112,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     // empieza en ella no hace scroll de la app.
     let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
     log(&format!(
-        "loop v17: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
+        "loop v18: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2095,7 +2281,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v17: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v18: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2136,7 +2322,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v17: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("android2-rust init v18: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {
