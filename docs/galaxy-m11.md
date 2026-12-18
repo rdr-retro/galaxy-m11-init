@@ -529,3 +529,77 @@ Init aarch64 musl estático sha256
 `5e658378b07eb4e92d2941fef0cd9bcf102493afd035d3ba53bb5f20a4bf1058`.
 Pasos: TWRP > Install > v13 > reiniciar > Power. Sin wipe cache.
 Sin probar en hardware: falta línea `fps v13` del log de Raúl.
+
+## v14 fluido, táctil preciso, sin colores (2026-12-18)
+
+El v13 quedó confirmado en hardware por Raúl: escritorio a
+pantalla completa 720×1560. Para el v14 pidió fluidez, táctil
+preciso y eliminar el test de colores.
+
+Arranque directo: fuera el patrón rojo/verde/azul/blanco, los
+colores sólidos antes del Launcher, la sonda de pantalla en
+hijo fork, la sonda GPU en el arranque y todas las vibraciones
+y el LED de diagnóstico. Logo Samsung → escritorio Froyo. La
+página de error solo aparece si algo falla (sin sistema, sin
+framebuffer o excepción al arrancar), y el diagnóstico pesado
+(dmesg) solo se vuelca en ese caso.
+
+Fluidez:
+
+- El bucle ya no duerme con un sleep fijo de 16 ms: duerme en
+  `poll()` sobre los evdev del táctil, así el dedo despierta el
+  bucle al instante y un toque no espera al siguiente frame.
+  Tras presentar un frame se acota el ritmo a ~16 ms (60 fps)
+  sin bloquear la entrada; quieto, poll largo y coste ~0.
+- Log sin fsync en el camino caliente: antes cada clic hacía
+  fsync a flash en hasta 4 archivos y releía `/proc/mounts` 4
+  veces. Ahora los clics/scroll solo van a stdout/kmsg, el log
+  normal añade sin fsync (montajes cacheados en una máscara) y
+  solo los errores hacen fsync.
+- Commit MDSS sin FBIOPAN redundante por frame (queda de
+  reserva si el commit falla); blit de frame completo en un
+  solo memcpy cuando el stride es el ancho exacto; dirty-rect
+  con primer/último píxel distinto por fila.
+- `opt-level = 3` para `galaxy-m11-init`, `android2-vm` y
+  `android2-apk` en release (antes el perfil global era
+  `opt-level = "z"`, pensado para tamaño, y el render pagaba
+  el precio en el Cortex-A53).
+
+Táctil:
+
+- Coordenadas del paquete SYN completo: antes el down se
+  publicaba al llegar el TRACKING_ID, antes que la posición del
+  mismo paquete, así que el clic caía en la coordenada anterior
+  del dedo. Ahora down/up/move se publican al cerrar el
+  paquete, con la posición final.
+- Mapeo con min/max reales del panel y redondeo: en el M11
+  (0..719 / 0..1559 sobre 720×1560) es identidad exacta 1:1,
+  con acotado a los bordes. Tests unitarios del mapeo y del
+  dirty-rect en el crate.
+- Multitouch por slots (ABS_MT_SLOT/TRACKING_ID): el segundo
+  dedo ya no corrompe la posición del primero; si el principal
+  se levanta y otro sigue, se promueve sin clic ni salto.
+- Scroll por arrastre: pasar el umbral de 12 dp convierte el
+  toque en scroll incremental de la lista/vista bajo el dedo
+  (`scroll_at`), con inercia al soltar según la velocidad de
+  los últimos 100 ms. La cortina sigue saliendo al arrastrar
+  desde la barra de estado. Clic al soltar en el punto de
+  suelta, no en el de bajada.
+- Solo se sondean los evdev que de verdad son táctil o teclas
+  (EVIOCGBIT), no los 16 `event*`. KEY_HOME va a inicio y
+  KEY_MENU abre el menú de opciones (antes inicio se ignoraba
+  y menú no existía).
+
+Verificado en host: tests del crate en verde (mapeo 1:1 y
+dirty-rect), init aarch64 musl estático compilado (6108696
+bytes, sha256
+`72054f3eceb78de2b31e24dd8fe972e4b58d7d766a949853fa0192cf9f8becf0`).
+Zip v14 (18621590 bytes, integridad `unzip -t` OK, único
+cambio frente al v13: `system/android2rust-init`) sha256
+`4f242cc3d78bdff57908d58bb3d8895b0572c7baa1508655aca6f45935a9bcc1`.
+Pasos: TWRP > Install > v14 > reiniciar > Power. Sin wipe
+cache. Esperado: sin colores ni vibraciones, escritorio
+directo; en el log, línea `fps v14:` cada 5 s con presentados,
+eventos táctiles y tiempos medios de render/blit/commit.
+Sin probar en hardware todavía: falta esa línea del log de
+Raúl y su sensación de scroll/clic.

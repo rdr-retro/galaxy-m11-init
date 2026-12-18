@@ -16,11 +16,14 @@ Launcher original de Android 2.2 Froyo pintado en el teléfono.
   barra de notificaciones blanca clásica.
 - Render nativo a 720×1560 (densidad 2.0) desde la v13, con caché
   de fondo/iconos y repintado solo cuando algo cambia.
-- Tacto = clics, tecla atrás = atrás, menú = inicio.
+- Tacto 1:1 con scroll por arrastre e inercia, multitouch por
+  slots; atrás = atrás, inicio = inicio, menú = menú.
 - Nunca sale: si algo falla, pinta el error en pantalla y deja log
   en `/cache/android2rust/init.log` y en la SD externa
   (`android2rust-init.log`, `android2rust-stage.txt`).
-- Vibra por etapas al arrancar (3 = init vivo) como diagnóstico.
+- Arranque directo al escritorio: sin test de colores ni
+  vibraciones de diagnóstico (v14); el error solo se pinta si
+  algo falla.
 
 El código completo es `src/main.rs` en esta carpeta. Depende de los crates `android2-apk` y `android2-vm` del repo
 [android2-rust](https://github.com/rdr-retro/android2-rust), así que
@@ -51,43 +54,20 @@ preparan las herramientas de `tools/galaxy-m11/` en este repo
 2. Vbmeta con verificación desactivada y firmado (el vacío sin
    firmar lo rechaza Samsung con «No sign info»).
 3. Backup en TWRP y copia del boot original en la SD.
-4. TWRP → Install → zip `galaxy-m11-android2rust-twrp-v13.zip`
+4. TWRP → Install → zip `galaxy-m11-android2rust-twrp-v14.zip`
    (o la versión vigente). Sin wipe cache: el sistema vive en
    `/cache/android2rust`.
 5. Reiniciar y pulsar Power en el aviso de bootloader
-   desbloqueado. Esperado: vibraciones, colores y escritorio
-   Froyo a pantalla completa.
+   desbloqueado. Esperado: logo Samsung y directamente el escritorio
+   Froyo a pantalla completa, sin colores ni vibraciones.
 
 El instalador parchea solo el ramdisk del boot (kernel Samsung
 intacto), corrige `skip_initramfs → want_initramfs` y verifica la
 escritura por SHA-256. Para volver: restaurar la copia del boot
 desde TWRP o flashear la ROM oficial por Odin.
 
-Guía completa, historial de versiones v1–v13 y riesgos:
+Guía completa, historial de versiones v1–v14 y riesgos:
 [`docs/galaxy-m11.md`](../../docs/galaxy-m11.md).
-
-## Repo propio (pendiente)
-
-Este init debería vivir en su propio repo, pero la integración de
-Muse con GitHub no puede crear repositorios nuevos (403
-`Resource not accessible by integration`, comprobado el
-2026-12-18). Para crearlo tú, Raúl:
-
-1. En GitHub: **New repository** → nombre `galaxy-m11-init`,
-   público, sin README inicial.
-2. En tu Mac, dentro de un clon de este repo:
-
-   ```bash
-   git subtree split --prefix=crates/galaxy-m11-init -b galaxy-m11-init
-   git push https://github.com/rdr-retro/galaxy-m11-init.git galaxy-m11-init:main
-   ```
-
-   Ojo: el crate depende de `../apk` y `../vm` de android2-rust;
-   en repo propio habrá que apuntar esas dependencias a
-   android2-rust por git o vendorizarlas.
-3. Da acceso al repo nuevo a la app de Muse en
-   Settings → Applications → Muse → Repository access, y a
-   partir de ahí puedo subir directamente allí.
 
 ## Avisos
 
