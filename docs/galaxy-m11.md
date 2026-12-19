@@ -808,3 +808,43 @@ Zip v20 25248407 bytes, unzip -t OK, sha256
 c38e0ff91e463430ad5d36dc7a7c85423b960c7526365f1134f101a3204e0ea3.
 Pasos: TWRP > Install > v20 > reiniciar > Power. Sin wipe cache.
 Sin probar en hardware todavía.
+
+## v21 iconos/widgets en dispositivo + botón power (2026-12-19)
+
+Raúl en hardware v20: sin iconos de apps en pantalla de inicio
+ni en el cajón del Launcher, sin widgets y botón de apagado sin
+bloquear pantalla.
+
+Causa iconos/widgets (diferencia host/dispositivo): el init
+compila android2-vm con default-features=false, sin SQLite
+(no hay toolchain C aarch64-musl para la amalgamación de
+rusqlite). El proveedor de favoritos devolvía cursor vacío SIN
+columnas; el cargador de LauncherModel moría en
+getColumnIndexOrThrow y no enlazaba ni workspace ni all-apps.
+En host (con SQLite) todo se veía bien. Reproducido en host con
+apk-run --no-default-features: escritorio vacío y cajón negro.
+
+Arreglo: proveedor de favoritos en Rust puro para builds sin
+SQLite, mismo esquema y misma siembra (widget Analog clock 2x2
++ accesos con icono real del APK), persistente en
+data/launcher-favorites.txt, query/insert/update/delete reales
+e iconos regenerados desde el APK al cargar. Verificado en la
+ruta del dispositivo (sin SQLite, datos limpios, 720x1560
+densidad 2, barra navegación): escritorio con widget e iconos,
+cajón con 14 apps e iconos reales, segunda arranque persiste.
+
+Botón power: KEY_POWER (116) vive en otro evdev (gpio-keys/
+pmic) que el init ni abría. Ahora se abre, y power alterna:
+encendido -> frame negro + backlight/panel apagados por sysfs;
+apagado -> despierta a pantalla de bloqueo simple (hora/fecha,
+toca para desbloquear, sin PIN fingido); bloqueo -> apagado.
+Con pantalla apagada/bloqueada ningún toque llega a las apps y
+no se renderiza; el reloj de bloqueo se repinta al minuto.
+
+Init aarch64 musl estático 6486784 bytes, sha256
+e394cb55238cc8cfda898e537ca01d3d6ffb1ac6f282dfb9db319fdeb58fcf27
+(enlace con rust-lld). Zip v21 25271759 bytes, unzip -t OK,
+sha256 20a4e80cfd70145ddcd35f8e298bb61c872b85268b43b54def54b98f44f6f3ff.
+Pasos: TWRP > Install > v21 > reiniciar > Power. Sin wipe
+cache. Sin probar en hardware todavía: falta el toque de Raúl
+(iconos, widget, power bloquea/despierta).

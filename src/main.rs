@@ -310,6 +310,35 @@ fn wake_display() {
     }
 }
 
+/// Apaga panel y backlight (botón power, v21): espejo de
+/// wake_display(). El frame negro se presenta antes de llamar
+/// aquí, así aunque un sysfs no responda la pantalla queda
+/// negra y no con el escritorio congelado.
+fn sleep_display() {
+    for base in ["/sys/class/backlight", "/sys/class/leds"] {
+        if let Ok(entries) = std::fs::read_dir(base) {
+            for e in entries.flatten() {
+                let dir = e.path();
+                let name = e.file_name().to_string_lossy().to_string();
+                if base.ends_with("leds")
+                    && !name.contains("backlight")
+                    && !name.contains("lcd")
+                {
+                    continue;
+                }
+                if dir.join("brightness").exists() {
+                    write_sysfs(&dir.join("brightness").to_string_lossy(), "0");
+                }
+                if dir.join("bl_power").exists() {
+                    write_sysfs(&dir.join("bl_power").to_string_lossy(), "1");
+                }
+            }
+        }
+    }
+    write_sysfs("/sys/class/graphics/fb0/blank", "1");
+    log("pantalla apagada (power)");
+}
+
 fn log_file_head(path: &str, max_lines: usize) {
     match std::fs::read_to_string(path) {
         Ok(text) => {
@@ -1171,6 +1200,7 @@ const BTN_TOUCH: u16 = 0x14a;
 const KEY_BACK: u16 = 158;
 const KEY_MENU: u16 = 139;
 const KEY_HOME: u16 = 172;
+const KEY_POWER: u16 = 116;
 const MAX_SLOTS: usize = 10;
 
 /// Mapea un eje evdev [min, max] a píxeles [0, size-1] con
@@ -1259,6 +1289,11 @@ enum TouchEvent {
     Back,
     Home,
     Menu,
+    /// Botón físico de encendido (KEY_POWER, v21): bloquea /
+    /// despierta. Vive en otro evdev (gpio-keys/pmic), no en el
+    /// táctil: sin incluirlo en el filtro de apertura el init
+    /// ni siquiera abría ese dispositivo.
+    Power,
 }
 
 impl Touch {
@@ -1281,6 +1316,7 @@ impl Touch {
             let keys = has_code(fd, EV_KEY, KEY_BACK)
                 || has_code(fd, EV_KEY, KEY_HOME)
                 || has_code(fd, EV_KEY, KEY_MENU)
+                || has_code(fd, EV_KEY, KEY_POWER)
                 || has_code(fd, EV_KEY, BTN_TOUCH);
             if !mt && !keys {
                 continue;
@@ -1464,6 +1500,7 @@ impl Touch {
                         (EV_KEY, KEY_BACK) if ev.value == 1 => out.push(TouchEvent::Back),
                         (EV_KEY, KEY_HOME) if ev.value == 1 => out.push(TouchEvent::Home),
                         (EV_KEY, KEY_MENU) if ev.value == 1 => out.push(TouchEvent::Menu),
+                        (EV_KEY, KEY_POWER) if ev.value == 1 => out.push(TouchEvent::Power),
                         (EV_SYN, SYN_REPORT) => self.flush(fb_w, fb_h, &mut out),
                         _ => {}
                     }
@@ -1861,6 +1898,70 @@ fn error_framebuffer(msg: &str, width: usize, height: usize) -> Vec<u32> {
     px
 }
 
+/// Pantalla de bloqueo simple y honesta (v21): fondo negro,
+/// hora y fecha del reloj del sistema (UTC, igual que la barra
+/// de estado) y tocar para desbloquear. Sin PIN ni patrón:
+/// eso sería fingir una seguridad que el port aún no tiene.
+fn lock_framebuffer(width: usize, height: usize) -> Vec<u32> {
+    use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
+    let mut px = vec![0xff00_0000u32; width * height];
+    let Ok(font) = FontArc::try_from_slice(include_bytes!("../../vm/assets/fonts/DroidSans.ttf"))
+    else {
+        return px;
+    };
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let clock = format!("{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60);
+    // Fecha civil desde días epoch (algoritmo de Hinnant).
+    let days = (secs / 86400) as i64 + 719468;
+    let era = days.div_euclid(146097);
+    let doe = days.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    let date = format!("{day:02}/{month:02}/{year}");
+    let draw_centered = |text: &str, y0: f32, size: f32, color: u32, px: &mut Vec<u32>| {
+        let scaled = font.as_scaled(PxScale::from(size));
+        let text_w: f32 = text.chars()
+            .map(|ch| scaled.h_advance(scaled.scaled_glyph(ch).id))
+            .sum();
+        let mut cx = (width as f32 - text_w) / 2.0;
+        for ch in text.chars() {
+            let glyph = scaled.scaled_glyph(ch);
+            let advance = scaled.h_advance(glyph.id);
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, cov| {
+                    let x = (cx + bounds.min.x) as i32 + gx as i32;
+                    let y = (y0 + bounds.min.y) as i32 + gy as i32;
+                    if x >= 0 && (x as usize) < width && y >= 0 && (y as usize) < height
+                        && cov > 0.3
+                    {
+                        px[y as usize * width + x as usize] = color;
+                    }
+                });
+            }
+            cx += advance;
+        }
+    };
+    let scale = (width as f32 / 360.0).max(1.0);
+    draw_centered(&clock, height as f32 * 0.30, 64.0 * scale, 0xffff_ffff, &mut px);
+    draw_centered(&date, height as f32 * 0.30 + 84.0 * scale, 22.0 * scale, 0xffbb_bb_bb, &mut px);
+    draw_centered(
+        "Toca para desbloquear",
+        height as f32 * 0.82,
+        20.0 * scale,
+        0xff88_88_88,
+        &mut px,
+    );
+    px
+}
+
 fn reap_zombies() {
     unsafe {
         let mut status = 0;
@@ -1869,7 +1970,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v19 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v21 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -2105,6 +2206,12 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut stat_commit_ms: f64 = 0.0;
     let mut stat_touches: u64 = 0;
     let mut idle_streak: u64 = 0;
+    // Botón power (v21): encendido -> apagado -> bloqueo ->
+    // apagado...; tocar en bloqueo desbloquea al escritorio.
+    #[derive(PartialEq, Clone, Copy)]
+    enum Screen { On, Off, Locked }
+    let mut screen = Screen::On;
+    let mut lock_minute: u64 = u64::MAX;
     // Umbral de arrastre: 12dp a la densidad del panel.
     let slop = 12.0 * density_for_width(fb.width);
     let status_h = 25.0 * density_for_width(fb.width);
@@ -2112,7 +2219,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     // empieza en ella no hace scroll de la app.
     let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
     log(&format!(
-        "loop v19: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
+        "loop v21: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2123,6 +2230,56 @@ fn run_launcher(fb: &mut Framebuffer) {
         for ev in touch.poll(fb.width, fb.height) {
             stat_touches += 1;
             idle_streak = 0;
+            // Power / bloqueo antes que el tacto normal: con la
+            // pantalla apagada o bloqueada ningún toque llega a
+            // las apps.
+            match (screen, ev) {
+                (_, TouchEvent::Power) => {
+                    press = None;
+                    scrolling = false;
+                    fling_px_frame = 0.0;
+                    match screen {
+                        Screen::On | Screen::Locked => {
+                            let black = vec![0xff00_0000u32; fb.width * fb.height];
+                            fb.blit(&black);
+                            prev_pixels = black;
+                            sleep_display();
+                            screen = Screen::Off;
+                            log("power: pantalla bloqueada y apagada");
+                        }
+                        Screen::Off => {
+                            wake_display();
+                            let px = lock_framebuffer(fb.width, fb.height);
+                            fb.blit(&px);
+                            prev_pixels = px;
+                            lock_minute = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs() / 60)
+                                .unwrap_or(0);
+                            screen = Screen::Locked;
+                            log("power: pantalla de bloqueo");
+                        }
+                    }
+                    continue;
+                }
+                (Screen::Off, _) => continue,
+                (Screen::Locked, TouchEvent::Down(..)) => {
+                    screen = Screen::On;
+                    press = None;
+                    // Repintado completo del escritorio: el frame
+                    // anterior es la pantalla de bloqueo.
+                    if let Some(frame) = vm.render_gui(fb.width, fb.height) {
+                        fb.blit(&frame.pixels);
+                        prev_pixels = frame.pixels;
+                    } else {
+                        prev_pixels = Vec::new();
+                    }
+                    log("desbloqueado al tocar");
+                    continue;
+                }
+                (Screen::Locked, _) => continue,
+                (Screen::On, _) => {}
+            }
             match ev {
                 TouchEvent::Down(x, y) => {
                     press = Some((x, y));
@@ -2217,6 +2374,8 @@ fn run_launcher(fb: &mut Framebuffer) {
                     Ok(what) => log_fast(&format!("menú: {what}")),
                     Err(e) => log_fast(&format!("menú bloqueado: {e:?}")),
                 },
+                // Interceptado arriba, nunca llega aquí.
+                TouchEvent::Power => {}
             }
         }
         // Inercia del scroll tras soltar, con fricción.
@@ -2230,6 +2389,24 @@ fn run_launcher(fb: &mut Framebuffer) {
             idle_streak = 0;
         } else if fling_px_frame != 0.0 && press.is_none() {
             fling_px_frame = 0.0;
+        }
+        if screen != Screen::On {
+            // Apagado/bloqueado: no renderizar apps. En bloqueo
+            // solo se repinta el reloj cuando cambia el minuto.
+            if screen == Screen::Locked {
+                let minute = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() / 60)
+                    .unwrap_or(0);
+                if minute != lock_minute {
+                    lock_minute = minute;
+                    let px = lock_framebuffer(fb.width, fb.height);
+                    fb.blit(&px);
+                    prev_pixels = px;
+                }
+            }
+            touch.wait(50);
+            continue;
         }
         let t_render = std::time::Instant::now();
         let rendered = vm.render_gui_if_needed(fb.width, fb.height);
@@ -2281,7 +2458,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v19: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v21: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2322,7 +2499,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v19: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("android2-rust init v21: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {
