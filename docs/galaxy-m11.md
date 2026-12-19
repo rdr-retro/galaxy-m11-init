@@ -760,3 +760,32 @@ Zip v18 18659230 bytes, unzip -t OK, sha256
 f268b9516339d0abbf557ccdb91da1aa3077f5eb347036690964a7e99747a101.
 Pasos: TWRP > Install > v18 > reiniciar > Power. Sin wipe
 cache. Sin probar en hardware todavía.
+
+## v19 Android Market 2 instalado (2026-12-19)
+
+Raúl autorizó descargar market.apk de su repo
+Android-Market-2-Engine e instalarlo. Market 2
+(com.rdr.holo.market2, 1851011 bytes, sha256 ac55fc79...) entra
+en el sistema: aparece en el cajón del Launcher Froyo con su
+icono y abre su bienvenida en español (Classic/Modern/
+Continuar) a 720x1560. Continuar entra en la pantalla
+principal; hoy muestra error al cargar el catálogo porque la
+descarga HTTPS de apps.txt aún no tiene TLS en el port
+(declarado, sin fingir).
+
+API añadida para que abra: Configuration copia/setTo/setLocale,
+ScrollView.setFillViewport, ImageView.ScaleType y
+TextView.BufferType, GradientDrawable+Orientation con color
+sólido, TextView setMinWidth y familia, setText(0) limpia,
+getString con %1$s posicional, vistas programáticas con nodo
+detached antes de addView (setOrientation/setText previos ya
+no se pierden) y, lo grande, valores estáticos codificados
+del DEX (static_values): los R.string/R.id de APK modernos ya
+no leen 0.
+
+Zip v19 23963248 bytes, unzip -t OK, sha256
+98e4ad0807aac6eb1844d37e8fbb346b6c7cc2203076a75b308a1326acdb805e.
+Incluye market2.apk y esfileexplorer.apk en system/apps/.
+Init aarch64 musl estático 6438496 bytes. Pasos: TWRP >
+Install > v19 > reiniciar > Power. Sin wipe cache. Sin probar
+en hardware todavía.

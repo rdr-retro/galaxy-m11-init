@@ -1673,7 +1673,7 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
     }
     vm.set_resource_provider(Box::new(resources));
     vm.set_status_bar(true);
-    // Barra de navegación blanca inferior (v18, componente
+    // Barra de navegación blanca inferior (v19, componente
     // SystemUI de la VM, no un APK de sistema: el port no tiene
     // proceso SystemUI). Atrás/inicio/recientes funcionales; las
     // apps se dibujan encima, la barra reserva su altura.
@@ -1869,7 +1869,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v18 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v19 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -1918,7 +1918,7 @@ fn run() {
     run_launcher(&mut fb);
 }
 
-/// Bootanimation original Android 2.2 (v18): mask + shine de
+/// Bootanimation original Android 2.2 (v19): mask + shine de
 /// framework-res Froyo (assets/NOTICE, Apache 2.0) en un hilo,
 /// mientras boot() registra apps y arranca el Launcher en el
 /// hilo principal. Se detiene en cuanto el Launcher está listo:
@@ -2112,7 +2112,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     // empieza en ella no hace scroll de la app.
     let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
     log(&format!(
-        "loop v18: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
+        "loop v19: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2281,7 +2281,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v18: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v19: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2322,7 +2322,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v18: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("android2-rust init v19: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {

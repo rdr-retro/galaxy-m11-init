@@ -66,9 +66,9 @@ fail() { ui "ERROR: $1"; exit 1; }
 # servicios, DEX, recursos) para Launcher y resto de apps,
 # set_application_handle antes de onCreate y push_root_activity,
 # igual que apk-run en host.
-# v18: barra de navegación blanca inferior (atrás/inicio/
+# v19: barra de navegación blanca inferior (atrás/inicio/
 # recientes, componente SystemUI de la VM activado por el init).
-ui "android2-rust para Galaxy M11 SM-M115F (v18, SIN wipe cache)"
+ui "android2-rust para Galaxy M11 SM-M115F (v19, SIN wipe cache)"
 BOOT=/dev/block/by-name/boot
 [ -e "$BOOT" ] || BOOT=/dev/block/bootdevice/by-name/boot
 [ -e "$BOOT" ] || fail "no encuentro la partición boot"
@@ -166,11 +166,11 @@ INIT_MAGIC=$(od -An -tx1 -N4 "$SYSROOT/android2rust-init" | tr -d ' ')
 [ "$INIT_MAGIC" = "7f454c46" ] || fail "android2rust-init no es ELF (magic $INIT_MAGIC), boot NO tocado"
 INIT_SIZE=$(stat -c %s "$SYSROOT/android2rust-init")
 ui "init ELF aarch64 estático: $INIT_SIZE bytes"
-echo "v18 instalado $STAMP en $SYSROOT init=$INIT_SIZE" > "$SYSROOT/install-v18.txt"
+echo "v19 instalado $STAMP en $SYSROOT init=$INIT_SIZE" > "$SYSROOT/install-v19.txt"
 sync
 
 # --- 3) Parche boot v8: kernel + ramdisk (bootpatch) ---
-ui "Parcheando boot v18 (skip_initramfs, Samsung, ramdisk)"
+ui "Parcheando boot v19 (skip_initramfs, Samsung, ramdisk)"
 cd /tmp/a2r && unzip -o "$ZIP" 'bootpatch' >/dev/null || fail "zip sin bootpatch, boot NO tocado"
 chmod 755 /tmp/a2r/bootpatch
 dd if=$BOOT of=/tmp/a2r/boot.img bs=4096 || fail "lectura boot falló"
@@ -178,7 +178,7 @@ MAGIC=$(dd if=/tmp/a2r/boot.img bs=8 count=1 2>/dev/null)
 [ "$MAGIC" = "ANDROID!" ] || fail "boot.img sin cabecera ANDROID! ($MAGIC), aborto sin escribir"
 # Diagnóstico a la SD: si v8 tampoco arranca, este archivo dice
 # cmdline, formatos y si skip_initramfs estaba en kernel/dtb.
-DIAG=$BACKUP_DIR/android2rust-diag-v18.txt
+DIAG=$BACKUP_DIR/android2rust-diag-v19.txt
 {
   echo "=== boot actual $STAMP ==="
   /tmp/a2r/bootpatch diag /tmp/a2r/boot.img
@@ -243,7 +243,7 @@ cd /tmp/a2r/rd
 rm -f init
 cp "$SYSROOT/android2rust-init" init || fail "no pude copiar el init al ramdisk, boot NO tocado"
 chmod 755 init
-echo v18 > android2rust-version
+echo v19 > android2rust-version
 # Puntos de montaje y nodos mínimos, por si el ramdisk stock no
 # los trae o es desde cero.
 mkdir -p proc sys dev cache external_sd android2rust tmp sdcard dev/pts
@@ -253,7 +253,7 @@ mknod dev/kmsg c 1 11 2>/dev/null; chmod 620 dev/kmsg 2>/dev/null
 find . | cpio -o -H newc 2>/dev/null | gzip -9 > /tmp/a2r/ramdisk-new.gz
 RD_LIST=$(gzip -dc /tmp/a2r/ramdisk-new.gz 2>/dev/null | cpio -t 2>/dev/null)
 echo "$RD_LIST" | grep -qx 'init' || echo "$RD_LIST" | grep -qx './init' || fail "ramdisk nuevo sin init en raíz, boot NO tocado"
-ui "ramdisk v18 ($BASE) verificado: $(stat -c %s /tmp/a2r/ramdisk-new.gz) bytes"
+ui "ramdisk v19 ($BASE) verificado: $(stat -c %s /tmp/a2r/ramdisk-new.gz) bytes"
 
 # Kernel comprimido: si es gzip y skip_initramfs no se ve en
 # crudo, descomprimir, parchear y recomprimir. Si la
@@ -333,15 +333,15 @@ else
   fail "verificación del boot falló de verdad; boot restaurado desde $BACKUP"
 fi
 {
-  echo "android2-rust v18 instalado $STAMP"
+  echo "android2-rust v19 instalado $STAMP"
   echo "sistema en $SYSROOT"
   echo "boot nuevo $NEW_BOOT_SIZE bytes verificado $VERIFIED"
   echo "sha256 $HASH_NEW"
   echo "copia previa $BACKUP"
-} > "$BACKUP_DIR/android2rust-install-v18.log" 2>/dev/null
-cp "$BACKUP_DIR/android2rust-install-v18.log" "$SYSROOT/install-v18.log" 2>/dev/null
+} > "$BACKUP_DIR/android2rust-install-v19.log" 2>/dev/null
+cp "$BACKUP_DIR/android2rust-install-v19.log" "$SYSROOT/install-v19.log" 2>/dev/null
 sync
-ui "Hecho v18. Reinicia y pulsa Power en el aviso."
+ui "Hecho v19. Reinicia y pulsa Power en el aviso."
 ui "Esperado: vibra 3 init, 1 montajes, 2 log, 4 nodo fb0, 5 open/mmap, 6 colores, 2 sistema, 3 Launcher y Froyo. Larga = error, mira stage.txt."
 ui "Log: /cache/android2rust/init.log y $BACKUP_DIR/android2rust-init.log"
 ui "Etapas: /cache/android2rust/stage.txt y $BACKUP_DIR/android2rust-stage.txt"
