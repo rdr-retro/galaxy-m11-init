@@ -2019,7 +2019,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v24 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v26 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -2226,10 +2226,22 @@ fn boot_animation_loop(
 }
 
 fn run_launcher(fb: &mut Framebuffer) {
+    // Watchdog con latido real (v26): el hilo solo alimenta el
+    // watchdog si el bucle principal ha iterado hace <15 s. Antes
+    // se alimentaba siempre, así que un UI colgado (Market 2 en
+    // red) nunca disparaba recuperación. Si el bucle muere o se
+    // atasca de verdad, el watchdog del kernel reinicia.
+    let heartbeat = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let boot_instant = std::time::Instant::now();
     let mut watchdog = open_watchdog();
     if let Some(mut wd) = watchdog.take() {
+        let hb = heartbeat.clone();
         std::thread::spawn(move || loop {
-            let _ = wd.write_all(b"\0");
+            let last = hb.load(std::sync::atomic::Ordering::Relaxed);
+            let now = boot_instant.elapsed().as_secs();
+            if now.saturating_sub(last) < 15 {
+                let _ = wd.write_all(b"\0");
+            }
             std::thread::sleep(Duration::from_secs(2));
         });
     }
@@ -2285,22 +2297,26 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut lock_minute: u64 = u64::MAX;
     // Umbral de arrastre: 12dp a la densidad del panel.
     let slop = 12.0 * density_for_width(fb.width);
-    let status_h = 25.0 * density_for_width(fb.width);
-    // Barra de navegación: 48dp reservados abajo; un arrastre que
-    // empieza en ella no hace scroll de la app.
-    let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
+    let status_h = 35.0 * density_for_width(fb.width); // v26 wider UI bar
+    // Barra de navegación: 64dp reservados abajo (v26, más
+    // ancha); un arrastre que empieza en ella no hace scroll.
+    let nav_top = fb.height as f32 - 64.0 * density_for_width(fb.width);
     // Batería real (v24): primer estado antes del primer frame
     // y refresco cada 2 s en el bucle.
     let mut battery_state: Option<Option<(u8, bool)>> = None;
     let mut battery_next = std::time::Instant::now();
     log(&format!(
-        "loop v24: multitarea, precarga en reposo, render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v26: estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
     ));
     loop {
         let loop_start = std::time::Instant::now();
+        heartbeat.store(
+            boot_instant.elapsed().as_secs(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         reap_zombies();
         if std::time::Instant::now() >= battery_next {
             battery_next = std::time::Instant::now() + Duration::from_secs(2);
@@ -2443,7 +2459,17 @@ fn run_launcher(fb: &mut Framebuffer) {
                             } else {
                                 (x as i32, y as i32)
                             };
-                            match vm.click_at(cx, cy) {
+                            // Una app que panica en el clic no debe
+                            // tumbar el sistema: se registra y se
+                            // vuelve al Launcher (recuperación).
+                            let click_result = std::panic::catch_unwind(
+                                std::panic::AssertUnwindSafe(|| vm.click_at(cx, cy)),
+                            );
+                            match click_result.unwrap_or_else(|_| {
+                                log_sync("PANIC en click_at: recuperando al Launcher");
+                                let _ = vm.press_home();
+                                Ok(None)
+                            }) {
                                 Ok(Some(what)) => {
                                     log(&format!("click ({cx},{cy}) desde ({px:.0},{py:.0}) hasta ({x:.0},{y:.0}): {what}"))
                                 }
@@ -2509,7 +2535,17 @@ fn run_launcher(fb: &mut Framebuffer) {
             continue;
         }
         let t_render = std::time::Instant::now();
-        let rendered = vm.render_gui_if_needed(fb.width, fb.height);
+        let rendered = match std::panic::catch_unwind(
+            std::panic::AssertUnwindSafe(|| vm.render_gui_if_needed(fb.width, fb.height)),
+        ) {
+            Ok(r) => r,
+            Err(_) => {
+                log_sync("PANIC en render: recuperando al Launcher");
+                let _ = vm.press_home();
+                prev_pixels = Vec::new();
+                android2_vm::FrameState::NoContent
+            }
+        };
         let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
         let mut presented = false;
         match rendered {
@@ -2558,7 +2594,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v24: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v26: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2589,15 +2625,17 @@ fn run_launcher(fb: &mut Framebuffer) {
         } else {
             8
         };
-        // Precarga en reposo (v22): con el escritorio quieto,
-        // crear la Application de una app por vuelta para que al
-        // tocarla abra sin ese coste. Nunca antes del primer
-        // frame ni con el dedo en pantalla.
-        if frames > 0 && idle_streak > 30 && press.is_none() {
-            if let Some(pkg) = vm.warm_next_application() {
-                log(&format!("precarga en reposo: {pkg} lista para abrir al instante"));
-                idle_streak = 0;
-            }
+        // Sin precarga en reposo (v26, estabilidad manda): crear
+        // la Application de cada app en segundo plano ejecutaba
+        // onCreate/servicios/red de apps no abiertas y desesta-
+        // bilizaba el M11 (sospecha de Raúl, confirmada como
+        // riesgo). Reabrir puede tardar un poco más; a cambio el
+        // escritorio queda quieto y predecible.
+        let loop_ms = loop_start.elapsed().as_millis();
+        if loop_ms > 2_000 {
+            log(&format!(
+                "vuelta lenta: {loop_ms} ms (posible app/red bloqueando; timeouts acotados en v26)"
+            ));
         }
         touch.wait(timeout_ms);
     }
@@ -2609,7 +2647,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v24: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("android2-rust init v26: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {

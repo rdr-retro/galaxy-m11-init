@@ -974,3 +974,50 @@ stat_sys_battery_charge_anim0..5 cargando, y
 stat_sys_battery_unknown si no hay lectura. Log
 «batería real: N% cargando» al cambiar. Test
 bateria_real_desde_power_supply.
+
+## v25 estabilidad: multitarea acotada (2026-12-19)
+
+Raúl: v24 muy inestable en el M11 — cajón con el reloj que no
+se quita, todo bugueado, Market 2 dejaba el teléfono pillado.
+Sospecha suya: la multitarea. Reproducido en host ruta
+dispositivo (sin SQLite, TLS, 720x1560 densidad 2, barra nav):
+
+- Cajón: Workspace GONE pero `dispatch_custom_on_draw`/
+  `dispatch_custom_layout` entraban en subárboles no visibles y
+  pintaban reloj e iconos del escritorio sobre el cajón.
+  Ahora se poda todo subárbol visibility!=0 y vistas fuera de
+  pantalla. Captura galaxy-m11-v25-cajon-720x1560.png limpia.
+- Market 2 pillado: Socket crudo sin SO_TIMEOUT (TLS propio
+  BouncyCastle bloqueaba la UI sin límite), connect hasta 10 s,
+  AsyncTasks de iconos seguidos sin ritmo, y seguían corriendo
+  tras Home mutando la app aparcada. Ahora: read/write timeout
+  5 s por defecto en Socket, connect acotado a 5 s, HTTP read
+  10 s, AsyncTask máx. uno por 100 ms, Home descarta la cola
+  (15-22 tareas descartadas en la secuencia de prueba).
+- Precarga en reposo eliminada del init: ejecutaba
+  Application.onCreate de apps no abiertas en segundo plano.
+  Estabilidad manda; reabrir puede tardar un poco más.
+- Multitarea acotada: máx. 3 tareas aparcadas (la más vieja se
+  destruye), Home entrega onNewIntent HOME + closeAllApps/
+  showWorkspace al Launcher (el cajón ya cierra al volver) y
+  limpia pressed/selected atascados.
+- Watchdog con latido real: solo se alimenta si el bucle
+  principal iteró hace <15 s; panic en clic/render se captura,
+  se registra y se recupera al Launcher. Vueltas >2 s se
+  registran en el log.
+
+Secuencia repetida verificada en host: cajón -> Market 2 ->
+Continuar -> scroll 500 -> Home -> cajón -> Market 2
+(restaurada aparcada, scroll 500->1000) -> Home, sin
+excepciones. Tests vm+apk sin SQLite con TLS: 169 pasan,
+0 fallos. Sin probar en hardware: falta el toque de Raúl.
+
+## v26 barras UI más anchas (2026-12-19)
+
+Raúl pidió la UI bar más ancha y sus elementos en proporción,
+sin romper nada. Barra de estado 25dp -> 35dp (70px en M11)
+con iconos Froyo, reloj y ticker escalados x1.4; barra de
+navegación 48dp -> 64dp (128px) con botones atrás/inicio/
+recientes escalados en proporción. El contenido se ajusta
+entre ambas barras, sin tapar. Capturas
+galaxy-m11-v26-barras-antes/despues-720x1560.png.
