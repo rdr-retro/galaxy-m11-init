@@ -1970,7 +1970,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v22 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v23 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -2019,8 +2019,8 @@ fn run() {
     run_launcher(&mut fb);
 }
 
-/// Bootanimation original Android 2.2 (v19): mask + shine de
-/// framework-res Froyo (assets/NOTICE, Apache 2.0) en un hilo,
+/// Bootanimation de Raúl (v23, sustituye a la Froyo de v18):
+/// su secuencia Blender de 60 PNG en un hilo,
 /// mientras boot() registra apps y arranca el Launcher en el
 /// hilo principal. Se detiene en cuanto el Launcher está listo:
 /// sin duración mínima, no alarga el arranque. Hilo con su
@@ -2055,94 +2055,116 @@ impl BootAnimation {
     }
 }
 
+/// Secuencia de Raúl (Blender, 60 fotogramas PNG en bucle,
+/// logo «asteroid» con barrido de brillo) embebida en el init:
+/// assets/bootanimation/0001..0060.png, reescalados a 648x106
+/// y cuantizados a paleta (430 KB en total; los originales
+/// 1867x305 quedan en su zip). Fondo blanco: el logo es
+/// oscuro con transparencia.
+const BOOT_FRAMES: [&[u8]; 60] = [
+    include_bytes!("../assets/bootanimation/0001.png"),
+    include_bytes!("../assets/bootanimation/0002.png"),
+    include_bytes!("../assets/bootanimation/0003.png"),
+    include_bytes!("../assets/bootanimation/0004.png"),
+    include_bytes!("../assets/bootanimation/0005.png"),
+    include_bytes!("../assets/bootanimation/0006.png"),
+    include_bytes!("../assets/bootanimation/0007.png"),
+    include_bytes!("../assets/bootanimation/0008.png"),
+    include_bytes!("../assets/bootanimation/0009.png"),
+    include_bytes!("../assets/bootanimation/0010.png"),
+    include_bytes!("../assets/bootanimation/0011.png"),
+    include_bytes!("../assets/bootanimation/0012.png"),
+    include_bytes!("../assets/bootanimation/0013.png"),
+    include_bytes!("../assets/bootanimation/0014.png"),
+    include_bytes!("../assets/bootanimation/0015.png"),
+    include_bytes!("../assets/bootanimation/0016.png"),
+    include_bytes!("../assets/bootanimation/0017.png"),
+    include_bytes!("../assets/bootanimation/0018.png"),
+    include_bytes!("../assets/bootanimation/0019.png"),
+    include_bytes!("../assets/bootanimation/0020.png"),
+    include_bytes!("../assets/bootanimation/0021.png"),
+    include_bytes!("../assets/bootanimation/0022.png"),
+    include_bytes!("../assets/bootanimation/0023.png"),
+    include_bytes!("../assets/bootanimation/0024.png"),
+    include_bytes!("../assets/bootanimation/0025.png"),
+    include_bytes!("../assets/bootanimation/0026.png"),
+    include_bytes!("../assets/bootanimation/0027.png"),
+    include_bytes!("../assets/bootanimation/0028.png"),
+    include_bytes!("../assets/bootanimation/0029.png"),
+    include_bytes!("../assets/bootanimation/0030.png"),
+    include_bytes!("../assets/bootanimation/0031.png"),
+    include_bytes!("../assets/bootanimation/0032.png"),
+    include_bytes!("../assets/bootanimation/0033.png"),
+    include_bytes!("../assets/bootanimation/0034.png"),
+    include_bytes!("../assets/bootanimation/0035.png"),
+    include_bytes!("../assets/bootanimation/0036.png"),
+    include_bytes!("../assets/bootanimation/0037.png"),
+    include_bytes!("../assets/bootanimation/0038.png"),
+    include_bytes!("../assets/bootanimation/0039.png"),
+    include_bytes!("../assets/bootanimation/0040.png"),
+    include_bytes!("../assets/bootanimation/0041.png"),
+    include_bytes!("../assets/bootanimation/0042.png"),
+    include_bytes!("../assets/bootanimation/0043.png"),
+    include_bytes!("../assets/bootanimation/0044.png"),
+    include_bytes!("../assets/bootanimation/0045.png"),
+    include_bytes!("../assets/bootanimation/0046.png"),
+    include_bytes!("../assets/bootanimation/0047.png"),
+    include_bytes!("../assets/bootanimation/0048.png"),
+    include_bytes!("../assets/bootanimation/0049.png"),
+    include_bytes!("../assets/bootanimation/0050.png"),
+    include_bytes!("../assets/bootanimation/0051.png"),
+    include_bytes!("../assets/bootanimation/0052.png"),
+    include_bytes!("../assets/bootanimation/0053.png"),
+    include_bytes!("../assets/bootanimation/0054.png"),
+    include_bytes!("../assets/bootanimation/0055.png"),
+    include_bytes!("../assets/bootanimation/0056.png"),
+    include_bytes!("../assets/bootanimation/0057.png"),
+    include_bytes!("../assets/bootanimation/0058.png"),
+    include_bytes!("../assets/bootanimation/0059.png"),
+    include_bytes!("../assets/bootanimation/0060.png"),
+];
+
 fn boot_animation_loop(
     width: usize,
     height: usize,
     stop: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
-    let mask = android2_vm::png::decode_png(include_bytes!("../assets/android-logo-mask.png"))?;
-    let shine =
-        android2_vm::png::decode_png(include_bytes!("../assets/android-logo-shine.png"))?;
-    // Escala entera según densidad: 720px -> x2 (logo 512x128),
-    // como el original centrado sobre negro.
-    let scale = ((width as f32 / 360.0).round() as usize).clamp(1, 3);
-    let (lw, lh) = (mask.width * scale, mask.height * scale);
-    let (sw, _sh) = (shine.width * scale, shine.height * scale);
+    // Decodificar una vez: 60 fotogramas 648x106 en memoria.
+    let mut frames = Vec::with_capacity(BOOT_FRAMES.len());
+    for bytes in BOOT_FRAMES {
+        frames.push(android2_vm::png::decode_png(bytes)?);
+    }
+    let (fw, fh) = (frames[0].width, frames[0].height);
+    // Logo al 90% del ancho del panel, centrado, sin deformar.
+    let lw = (width * 9 / 10).max(1);
+    let lh = (lw * fh / fw).max(1);
     if lw > width || lh > height {
-        return Err(format!("logo {lw}x{lh} no cabe en {width}x{height}"));
+        return Err(format!("bootanimation {lw}x{lh} no cabe en {width}x{height}"));
     }
-    // Bilineal una vez: alfa del logo = luminancia de la máscara
-    // (letras blancas sobre negro), shine RGB escalado.
-    let sample = |img: &android2_vm::png::PngImage, x: f32, y: f32| -> [f32; 3] {
-        let x = x.clamp(0.0, (img.width - 1) as f32);
-        let y = y.clamp(0.0, (img.height - 1) as f32);
-        let (x0, y0) = (x as usize, y as usize);
-        let (x1, y1) = (
-            (x0 + 1).min(img.width - 1),
-            (y0 + 1).min(img.height - 1),
-        );
-        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-        let px = |xx: usize, yy: usize| {
-            let p = img.pixels[yy * img.width + xx];
-            [
-                ((p >> 16) & 0xff) as f32,
-                ((p >> 8) & 0xff) as f32,
-                (p & 0xff) as f32,
-            ]
-        };
-        let (a, b, c, d) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
-        let mut out = [0f32; 3];
-        for i in 0..3 {
-            out[i] = a[i] * (1.0 - fx) * (1.0 - fy)
-                + b[i] * fx * (1.0 - fy)
-                + c[i] * (1.0 - fx) * fy
-                + d[i] * fx * fy;
-        }
-        out
-    };
-    let mut alpha = vec![0f32; lw * lh];
-    for y in 0..lh {
-        for x in 0..lw {
-            let c = sample(
-                &mask,
-                x as f32 / scale as f32,
-                y as f32 / scale as f32,
-            );
-            alpha[y * lw + x] = (c[0] + c[1] + c[2]) / (3.0 * 255.0);
-        }
-    }
-    let mut shine_rgb = vec![[0f32; 3]; sw * lh];
-    for y in 0..lh {
-        for x in 0..sw {
-            shine_rgb[y * sw + x] = sample(
-                &shine,
-                x as f32 / scale as f32,
-                y as f32 / scale as f32,
-            );
-        }
-    }
-    let mut fb = Framebuffer::open()?;
     let (x0, y0) = ((width - lw) / 2, (height - lh) / 2);
-    let mut frame = vec![0xff00_0000u32; width * height];
+    let mut fb = Framebuffer::open()?;
+    let mut frame = vec![0xffff_ffffu32; width * height];
     fb.blit(&frame);
     log(&format!(
-        "bootanimation Froyo original: logo {lw}x{lh} centrado en {width}x{height}"
+        "bootanimation de Raúl: 60 fotogramas en bucle a 30 fps, logo {lw}x{lh} centrado en {width}x{height} sobre blanco"
     ));
     let start = std::time::Instant::now();
-    // Barrido completo cada 1,6 s a ~30 fps, como el original
-    // (12 fps en 2010; aquí sobra CPU y se ve fluido).
     while !stop.load(Ordering::Relaxed) {
-        let phase = (start.elapsed().as_millis() % 1600) as f32 / 1600.0;
-        let offset = (phase * sw as f32) as usize % sw;
+        let idx = ((start.elapsed().as_millis() / 33) as usize) % frames.len();
+        let img = &frames[idx];
         for y in 0..lh {
+            let sy = (y * fh / lh).min(fh - 1);
             for x in 0..lw {
-                let a = alpha[y * lw + x];
-                let s = shine_rgb[y * sw + (x + offset) % sw];
+                let sx = (x * fw / lw).min(fw - 1);
+                let p = img.pixels[sy * fw + sx];
+                let a = ((p >> 24) & 0xff) as u32;
+                // Alfa sobre blanco.
+                let blend = |c: u32| (c * a + 255 * (255 - a)) / 255;
                 let (r, g, b) = (
-                    (s[0] * a) as u32,
-                    (s[1] * a) as u32,
-                    (s[2] * a) as u32,
+                    blend((p >> 16) & 0xff),
+                    blend((p >> 8) & 0xff),
+                    blend(p & 0xff),
                 );
                 frame[(y0 + y) * width + x0 + x] =
                     0xff00_0000 | (r << 16) | (g << 8) | b;
@@ -2219,7 +2241,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     // empieza en ella no hace scroll de la app.
     let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
     log(&format!(
-        "loop v22: multitarea, precarga en reposo, render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
+        "loop v23: multitarea, precarga en reposo, render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2458,7 +2480,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v22: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v23: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2509,7 +2531,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v22: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("android2-rust init v23: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {

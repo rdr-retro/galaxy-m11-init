@@ -885,3 +885,57 @@ onCreate (captura galaxy-m11-v22-es-restaurada-720x1560.png).
 Primera apertura en frío sigue costando el onCreate real de la
 app; la precarga lo adelanta al reposo. Tests: android2-vm lib
 4/4 y gui 38/38 en debug sin SQLite. Zip v22: ver abajo.
+
+## v23 bootanimation de Raúl + scroll en Ajustes + TLS (2026-12-19)
+
+Raúl pasó su bootanimation de Blender: 60 PNG
+(`transparent/0001..0060.png`, 1867x305, logo «asteroid» con
+barrido de brillo, fondo transparente) y pidió ponerla en
+bucle al arrancar. También: en el M11 no podía deslizar
+hacia arriba en Ajustes.
+
+Scroll, causa reproducida en host 720x1560: Ajustes
+(PreferenceActivity) es un ScrollView con la lista dentro.
+El layout medía el hijo recortado a la altura de la
+pantalla (child_size WRAP_CONTENT), así que
+content_height == viewport y el desplazamiento máximo
+era 0 (`ScrollView scroll 0 -> 0 (max 0)`). Arreglo en
+gui.rs: ScrollView mide su hijo con altura no especificada
+(contenido completo, como Android), HorizontalScrollView
+igual en ancho (content_width nuevo), la gravedad ya no
+pisa el offset de scroll, y scroll_at elige el contenedor
+desplazable más profundo que aún puede moverse (un hijo al
+final de su recorrido no se traga el arrastre). Verificado:
+Settings scroll 0 -> 400 (max 571), captura
+android2-rust-settings-v23-scroll-720x1560.png con
+Accessibility/Dock/Date & time visibles; test nuevo
+scrollview_content_taller_than_viewport_can_scroll; gui
+39/39 y android2-apk en verde.
+
+Bootanimation: fotogramas reescalados a 648x106 y
+cuantizados a paleta 256 colores con alfa (430 KB total)
+en crates/galaxy-m11-init/assets/bootanimation/, embebidos
+en el init, bucle a 30 fps centrado sobre fondo blanco
+(el logo es oscuro) mientras el Launcher arranca; para
+sin duración mínima al estar listo el escritorio.
+Sustituye a la Froyo mask+shine de v18. Vista previa:
+galaxy-m11-v23-bootanimation-720x1560.png. Los PNG son
+binarios: no suben por el conector, viven en el clon
+local y embebidos en el init del zip.
+
+TLS en el init: feature tls de android2-vm activada
+(rustls + raíces Mozilla) compilando ring con clang
+--target=aarch64-linux-musl (no hay aarch64-linux-musl-gcc
+en la máquina). HTTPS real en el móvil para que Market 2
+cargue catálogo e iconos en red directa; sin probar en
+hardware todavía.
+
+Init aarch64 musl estático 8246744 bytes, sha256
+89edad95ca5ade2d4b58503c79c19beb2b9586b5b659d16ce3041eca04f18c69.
+Zip v23 26271586 bytes, unzip -t OK, sha256
+119c94f71162c8ffcd03764d063b601a1f5189a50611069aecf96e2210276871,
+con bootpatch, Market 2 y ES verificados en el listado e
+init dentro del zip con el mismo sha256. Pasos: TWRP >
+Install > v23 > reiniciar > Power. Sin wipe cache, móvil
+cargando. Sin probar en hardware: falta el toque de Raúl
+(bootanimation, scroll en Ajustes, iconos de Market 2).
