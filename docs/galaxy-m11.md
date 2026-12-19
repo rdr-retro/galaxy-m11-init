@@ -789,3 +789,22 @@ Incluye market2.apk y esfileexplorer.apk en system/apps/.
 Init aarch64 musl estático 6438496 bytes. Pasos: TWRP >
 Install > v19 > reiniciar > Power. Sin wipe cache. Sin probar
 en hardware todavía.
+
+## v20 arreglo instalador bootpatch (2026-12-19)
+
+El v19 falló en el M11 de Raúl (batería 75%): el zip no llevaba
+`bootpatch` en la raíz y el instalador no lo detectó hasta
+ejecutarlo (`/tmp/a2r/bootpatch: inaccessible or not found`).
+Boot no tocado, sistema quedó en /cache/android2rust.
+
+Arreglo: bootpatch aarch64 estático (5028144 bytes, el mismo del
+v18) incluido en la raíz del zip y verificación temprana en el
+instalador (existe, ejecutable y magic ELF) con error claro antes
+de tocar el boot. Extracción simulando TWRP probada en local:
+`unzip 'bootpatch'` + chmod 755 + magic OK; con el zip v19 la
+nueva verificación caza la ausencia.
+
+Zip v20 25248407 bytes, unzip -t OK, sha256
+c38e0ff91e463430ad5d36dc7a7c85423b960c7526365f1134f101a3204e0ea3.
+Pasos: TWRP > Install > v20 > reiniciar > Power. Sin wipe cache.
+Sin probar en hardware todavía.
