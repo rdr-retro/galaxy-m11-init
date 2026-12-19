@@ -44,6 +44,55 @@ use android2_vm::{InstalledPackage, PackageActivity, Vm};
 fn density_for_width(width: usize) -> f32 {
     (width as f32 / 360.0).clamp(1.0, 3.0)
 }
+/// Batería real del M11 (v24) desde /sys/class/power_supply:
+/// (porcentaje 0..=100, cargando). Samsung expone `battery`
+/// con capacity/status; se acepta cualquier entrada type=Battery
+/// y, si no hay type, una con capacity. status Charging/Full con
+/// cargador cuenta como cargando (animación Froyo); Discharging/
+/// Not charging no. Sin lectura válida: None y la barra muestra
+/// el icono original stat_sys_battery_unknown. Sin cambio
+/// gráfico: solo el estado que elige el icono Froyo.
+fn read_battery_in(root: &Path) -> Option<(u8, bool)> {
+    let entries = std::fs::read_dir(root).ok()?;
+    let mut fallback: Option<(u8, bool)> = None;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let read = |name: &str| {
+            std::fs::read_to_string(dir.join(name))
+                .ok()
+                .map(|s| s.trim().to_string())
+        };
+        let Some(cap) = read("capacity")
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|c| (0..=100).contains(c))
+        else {
+            continue;
+        };
+        let status = read("status").unwrap_or_default();
+        let charging = status.eq_ignore_ascii_case("Charging")
+            || (status.eq_ignore_ascii_case("Full")
+                && read("online").map(|s| s == "1").unwrap_or(false));
+        let is_battery = read("type")
+            .map(|t| t.eq_ignore_ascii_case("Battery"))
+            .unwrap_or(false)
+            || dir
+                .file_name()
+                .map(|n| n.to_string_lossy().eq_ignore_ascii_case("battery"))
+                .unwrap_or(false);
+        if is_battery {
+            return Some((cap as u8, charging));
+        }
+        if fallback.is_none() {
+            fallback = Some((cap as u8, charging));
+        }
+    }
+    fallback
+}
+
+fn read_battery() -> Option<(u8, bool)> {
+    read_battery_in(Path::new("/sys/class/power_supply"))
+}
+
 const SYSTEM_DIR: &str = "/android2rust";
 const DATA_DIR: &str = "/android2rust/data";
 
@@ -1970,7 +2019,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v23 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v24 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -2240,8 +2289,12 @@ fn run_launcher(fb: &mut Framebuffer) {
     // Barra de navegación: 48dp reservados abajo; un arrastre que
     // empieza en ella no hace scroll de la app.
     let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
+    // Batería real (v24): primer estado antes del primer frame
+    // y refresco cada 2 s en el bucle.
+    let mut battery_state: Option<Option<(u8, bool)>> = None;
+    let mut battery_next = std::time::Instant::now();
     log(&format!(
-        "loop v23: multitarea, precarga en reposo, render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
+        "loop v24: multitarea, precarga en reposo, render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2249,6 +2302,31 @@ fn run_launcher(fb: &mut Framebuffer) {
     loop {
         let loop_start = std::time::Instant::now();
         reap_zombies();
+        if std::time::Instant::now() >= battery_next {
+            battery_next = std::time::Instant::now() + Duration::from_secs(2);
+            let now_battery = read_battery();
+            if battery_state != Some(now_battery) {
+                battery_state = Some(now_battery);
+                let mut state = vm.status_bar_state();
+                match now_battery {
+                    Some((percent, charging)) => {
+                        state.battery_percent = percent;
+                        state.charging = charging;
+                        state.battery_unknown = false;
+                        log(&format!(
+                            "batería real: {percent}%{}",
+                            if charging { " cargando" } else { "" }
+                        ));
+                    }
+                    None => {
+                        state.charging = false;
+                        state.battery_unknown = true;
+                        log("batería real: sin lectura en /sys/class/power_supply, icono unknown");
+                    }
+                }
+                vm.set_status_bar_state(state);
+            }
+        }
         for ev in touch.poll(fb.width, fb.height) {
             stat_touches += 1;
             idle_streak = 0;
@@ -2480,7 +2558,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v23: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v24: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2531,7 +2609,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v23: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("android2-rust init v24: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {
@@ -2578,7 +2656,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{dirty_rect, map_axis};
+    use super::{dirty_rect, map_axis, read_battery_in};
 
     #[test]
     fn mapeo_m11_es_1_a_1() {
@@ -2605,5 +2683,28 @@ mod tests {
         cur[10 * 100 + 20] = 1;
         cur[12 * 100 + 30] = 1;
         assert_eq!(dirty_rect(&prev, &cur, 100, 50), Some((20, 10, 31, 13)));
+    }
+    #[test]
+    fn bateria_real_desde_power_supply() {
+        let root = std::env::temp_dir().join(format!("a2-batt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bat = root.join("battery");
+        std::fs::create_dir_all(&bat).unwrap();
+        std::fs::write(bat.join("type"), "Battery
+").unwrap();
+        std::fs::write(bat.join("capacity"), "75
+").unwrap();
+        std::fs::write(bat.join("status"), "Charging
+").unwrap();
+        assert_eq!(read_battery_in(&root), Some((75, true)));
+        std::fs::write(bat.join("status"), "Discharging
+").unwrap();
+        std::fs::write(bat.join("capacity"), "42
+").unwrap();
+        assert_eq!(read_battery_in(&root), Some((42, false)));
+        std::fs::write(bat.join("capacity"), "999
+").unwrap();
+        assert_eq!(read_battery_in(&root), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

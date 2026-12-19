@@ -939,3 +939,38 @@ init dentro del zip con el mismo sha256. Pasos: TWRP >
 Install > v23 > reiniciar > Power. Sin wipe cache, móvil
 cargando. Sin probar en hardware: falta el toque de Raúl
 (bootanimation, scroll en Ajustes, iconos de Market 2).
+
+## v24 Market 2 estable + batería real (2026-12-19)
+
+Raúl: en el M11 Market 2 no se mostraba como debía y se cerraba;
+pidió batería real (carga y porcentaje) en el icono de la barra
+sin cambiar nada gráfico.
+
+Causas reproducidas en host ruta dispositivo (sin SQLite, TLS,
+720x1560 densidad 2, barra navegación, datos persistentes):
+- AsyncTask ejecutaba síncrono dentro del clic: catálogo + 30
+  descargas de iconos congelaban la UI segundos (parecía cierre).
+  Ahora execute() encola y poll_system_services corre una tarea
+  por frame: pinta y el tacto entra entre tareas; errores de
+  doInBackground/onPostExecute se registran, no matan la app.
+- Al deslizar, las filas se repintaban sobre barra de estado y
+  título: fondos sin recortar al viewport y, tras el onDraw de
+  la cabecera curva, los hermanos se redibujaban con clip de
+  pantalla completa y sin offset de scroll. Fondos/bordes ahora
+  recortados; redibujo de hermanos con clip y offset de
+  ancestros (draw_subtree_at_path); la vista personalizada se
+  compone en su posición desplazada. Captura
+  android2-rust-market2-v24-scroll-720x1560.png: lista deslizada
+  700px, cabecera fija, nada sobre las barras. En el sandbox los
+  iconos siguen en blanco (CA interceptora rechazada por la app);
+  en red directa deben cargar.
+
+Batería real: el init lee /sys/class/power_supply cada 2 s
+(entrada type=Battery o `battery`, capacity 0..100, status
+Charging; Full solo con online=1) y alimenta el estado de la
+barra. Iconos Froyo originales sin tocar: porcentaje mapeado a
+stat_sys_battery_0/10/20/40/60/80/100, animación
+stat_sys_battery_charge_anim0..5 cargando, y
+stat_sys_battery_unknown si no hay lectura. Log
+«batería real: N% cargando» al cambiar. Test
+bateria_real_desde_power_supply.
