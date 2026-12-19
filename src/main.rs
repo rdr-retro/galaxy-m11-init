@@ -1970,7 +1970,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v21 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("android2-rust init v22 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
@@ -2219,7 +2219,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     // empieza en ella no hace scroll de la app.
     let nav_top = fb.height as f32 - 48.0 * density_for_width(fb.width);
     log(&format!(
-        "loop v21: render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
+        "loop v22: multitarea, precarga en reposo, render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2458,7 +2458,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         if stat_start.elapsed() >= Duration::from_secs(5) {
             let secs = stat_start.elapsed().as_secs_f64();
             log(&format!(
-                "fps v21: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
+                "fps v22: {:.1} presentados/s, {} vueltas sin cambio, {} idénticos, {} eventos táctiles, render medio {:.1} ms, blit medio {:.1} ms, commit medio {:.1} ms",
                 stat_frames as f64 / secs, stat_idle, stat_identical, stat_touches,
                 if stat_frames + stat_identical > 0 {
                     stat_render_ms / (stat_frames + stat_identical) as f64
@@ -2489,6 +2489,16 @@ fn run_launcher(fb: &mut Framebuffer) {
         } else {
             8
         };
+        // Precarga en reposo (v22): con el escritorio quieto,
+        // crear la Application de una app por vuelta para que al
+        // tocarla abra sin ese coste. Nunca antes del primer
+        // frame ni con el dedo en pantalla.
+        if frames > 0 && idle_streak > 30 && press.is_none() {
+            if let Some(pkg) = vm.warm_next_application() {
+                log(&format!("precarga en reposo: {pkg} lista para abrir al instante"));
+                idle_streak = 0;
+            }
+        }
         touch.wait(timeout_ms);
     }
 }
@@ -2499,7 +2509,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v21: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("android2-rust init v22: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {

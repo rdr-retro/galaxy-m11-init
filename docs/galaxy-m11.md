@@ -848,3 +848,40 @@ sha256 20a4e80cfd70145ddcd35f8e298bb61c872b85268b43b54def54b98f44f6f3ff.
 Pasos: TWRP > Install > v21 > reiniciar > Power. Sin wipe
 cache. Sin probar en hardware todavía: falta el toque de Raúl
 (iconos, widget, power bloquea/despierta).
+
+## v22 apertura inmediata + multitarea (2026-12-19)
+
+Raúl en hardware v21: todo se ve perfecto pero las apps tardan
+mucho en abrir, se queda pillado segundos pensando.
+
+Diagnóstico medido en host ruta dispositivo (release, sin
+SQLite, 720x1560 densidad 2, barra navegación, A2_PROFILE):
+boot Launcher+15 apps 9,6 s en el script apk-run; abrir ES
+File Explorer: launch total 1154 ms (Application 191 ms,
+onCreate 942 ms) + renders de 325 ms. Causas: resolución de
+métodos sin caché caminando superclases con escaneo lineal por
+invoke, rasterizado de glifos sin caché en cada frame,
+re-render del árbol hasta 3 veces por frame y Home destruyendo
+las actividades (reabrir = onCreate entero otra vez).
+
+Arreglo:
+- Caché de métodos resueltos (clase,nombre,firma), invalidada
+  al cargar DEX; env A2_LOG/A2_TRACE/A2_PROFILE leídos una vez;
+  framework_log acotado.
+- Caché de cobertura de texto y de medida por texto/tamaño/peso.
+- Re-render solo si el fingerprint del árbol cambió tras
+  onLayout/onDraw personalizados.
+- Multitarea: Home aparca las actividades vivas
+  (onPause/onStop, sin onDestroy); reabrir restaura sin
+  onCreate (onRestart/onStart/onResume). Atrás sigue cerrando.
+- Precarga en reposo: con el escritorio quieto el init crea la
+  Application de una app por vuelta, nunca antes del primer
+  frame ni con el dedo en pantalla.
+
+Medido después, misma ruta: ES launch total 654 ms
+(onCreate 574 ms), render ES 298 ms, renders Launcher ~65 ms;
+reapertura de ES tras Home restaurada de multitarea sin
+onCreate (captura galaxy-m11-v22-es-restaurada-720x1560.png).
+Primera apertura en frío sigue costando el onCreate real de la
+app; la precarga lo adelanta al reposo. Tests: android2-vm lib
+4/4 y gui 38/38 en debug sin SQLite. Zip v22: ver abajo.
