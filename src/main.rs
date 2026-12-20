@@ -1567,7 +1567,9 @@ impl Touch {
 
 // ---- Arranque del sistema (Launcher Éclair 2.0 + corpus) ----
 
-fn register(vm: &mut Vm, apk: &Apk) {
+/// Metadatos del paquete (etiqueta, icono, activities): basta
+/// para escritorio/cajón/favoritos y no parsea el DEX.
+fn install_metadata(vm: &mut Vm, apk: &Apk) {
     let label = apk
         .manifest
         .application_label
@@ -1596,11 +1598,15 @@ fn register(vm: &mut Vm, apk: &Apk) {
         min_sdk: apk.manifest.min_sdk,
         target_sdk: apk.manifest.target_sdk,
     });
-    // Runtime completo, igual que apk-run en host: sin esto,
-    // ensure_application no conoce la clase Application del
+}
+
+/// Runtime completo (DEX cargado en la VM), igual que apk-run
+/// en host: sin esto, ensure_application no conoce la clase
+/// Application del
     // manifiesto y crea una android.app.Application genérica.
     // Launcher.onCreate hace cast a LauncherApplication y muere
     // con ClassCastException (visto en el M11 con v10).
+fn register_runtime(vm: &mut Vm, apk: &Apk) {
     let activities: Vec<PackageActivity> = apk
         .manifest
         .activities
@@ -1641,7 +1647,17 @@ fn register(vm: &mut Vm, apk: &Apk) {
     );
 }
 
-fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
+/// Arranque interactivo (v31): el Launcher arranca ya; el resto
+/// de apps solo instala metadatos (sin parsear DEX) y su parseo
+/// completo va en un hilo de fondo (otros núcleos del M11). El
+/// bucle principal registra un runtime por vuelta, entre
+/// frames, así el escritorio responde desde el primer frame en
+/// vez de tras parsear las 15 apps en el hilo principal (~40 s
+/// sin poder tocar, según Raúl).
+fn boot(
+    display_w: usize,
+    display_h: usize,
+) -> Result<(Vm, std::sync::mpsc::Receiver<Apk>, usize), String> {
     let apps_dir = PathBuf::from(SYSTEM_DIR).join("apps");
     let launcher_path = apps_dir.join("launcher.apk");
     let launcher_bytes = std::fs::read(&launcher_path).map_err(|e| {
@@ -1735,6 +1751,7 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
             None,
         );
     }
+    let mut pending_paths: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&apps_dir) {
         let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
         paths.sort();
@@ -1747,21 +1764,40 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
             {
                 match std::fs::read(&path)
                     .map_err(|e| e.to_string())
-                    .and_then(|b| Apk::open(&b).map_err(|e| e.to_string()))
+                    .and_then(|b| Apk::open_metadata(&b).map_err(|e| e.to_string()))
                 {
                     Ok(other) => {
                         log(&format!(
-                            "instalado: {} ({})",
+                            "metadatos instalados: {} ({})",
                             other.manifest.package,
                             path.file_name().unwrap().to_string_lossy()
                         ));
-                        register(&mut vm, &other);
+                        install_metadata(&mut vm, &other);
+                        pending_paths.push(path);
                     }
                     Err(e) => log(&format!("no se pudo instalar {}: {e}", path.display())),
                 }
             }
         }
     }
+    // Parseo completo (DEX + recursos) fuera del hilo principal.
+    let pending_total = pending_paths.len();
+    let (tx, rx) = std::sync::mpsc::channel::<Apk>();
+    std::thread::spawn(move || {
+        for path in pending_paths {
+            match std::fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|b| Apk::open(&b).map_err(|e| e.to_string()))
+            {
+                Ok(apk) => {
+                    if tx.send(apk).is_err() {
+                        return;
+                    }
+                }
+                Err(e) => log(&format!("parseo en fondo falló {}: {e}", path.display())),
+            }
+        }
+    });
     vm.set_resource_provider(Box::new(resources));
     vm.set_status_bar(true);
     // Barra de navegación blanca inferior (v19, componente
@@ -1868,8 +1904,8 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
     vm.call_instance(act, "onResume", "()V", &[act])
         .map_err(|e| describe(&vm, &e))?;
     let _ = vm.refresh_adapters();
-    log("Launcher Éclair 2.0 arrancado en el Galaxy M11");
-    Ok(vm)
+    log("Launcher Éclair 2.0 arrancado en el Galaxy M11 (interactivo; runtimes en fondo)");
+    Ok((vm, rx, pending_total))
 }
 
 fn error_framebuffer(msg: &str, width: usize, height: usize) -> Vec<u32> {
@@ -2259,8 +2295,8 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut bootanim = BootAnimation::start(fb.width, fb.height);
     let boot_result = boot(fb.width, fb.height);
     bootanim.stop();
-    let mut vm = match boot_result {
-        Ok(vm) => vm,
+    let (mut vm, pending_rx, pending_total) = match boot_result {
+        Ok(triple) => triple,
         Err(e) => {
             marker("ERROR-arranque-launcher");
             log_sync(&format!("ERROR arranque: {e}"));
@@ -2275,6 +2311,7 @@ fn run_launcher(fb: &mut Framebuffer) {
         }
     };
     marker("06-launcher-arrancado");
+    let mut pending_registered = 0usize;
     // Estado del dedo principal.
     let mut press: Option<(f32, f32)> = None; // origen
     let mut last: (f32, f32) = (0.0, 0.0);
@@ -2317,7 +2354,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut battery_state: Option<Option<(u8, bool)>> = None;
     let mut battery_next = std::time::Instant::now();
     log(&format!(
-        "loop v30: arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v31: arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2663,6 +2700,26 @@ fn run_launcher(fb: &mut Framebuffer) {
             stat_render_ms = 0.0;
             stat_blit_ms = 0.0;
             stat_commit_ms = 0.0;
+        }
+        // Runtimes diferidos (v31): un registro por vuelta y
+        // solo sin dedo encima, entre frames. El parseo ya vino
+        // hecho del hilo de fondo; aquí solo se carga el DEX en
+        // la VM. Táctil y barra de estado siguen vivos entre
+        // registro y registro.
+        if press.is_none() && pending_registered < pending_total {
+            if let Ok(apk) = pending_rx.try_recv() {
+                let t = std::time::Instant::now();
+                register_runtime(&mut vm, &apk);
+                pending_registered += 1;
+                log(&format!(
+                    "runtime registrado en fondo {pending_registered}/{pending_total}: {} ({} ms)",
+                    apk.manifest.package,
+                    t.elapsed().as_millis()
+                ));
+                if pending_registered == pending_total {
+                    log("todas las apps registradas; arranque completo");
+                }
+            }
         }
         // Ritmo: si presentamos, esperar a ~16 ms desde el inicio
         // de la vuelta (60 fps) durmiendo en poll: un toque
