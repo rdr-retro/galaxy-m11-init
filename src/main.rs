@@ -4,7 +4,7 @@
 //! /proc /sys /dev, abre el framebuffer (/dev/graphics/fb0 o
 //! /dev/fb0, driver MDSS fbdev de Qualcomm) y el táctil evdev
 //! (/dev/input/event* con ABS_MT_POSITION_X/Y), arranca el
-//! Launcher Froyo 2.2 del paquete del sistema
+//! Launcher Éclair 2.0 del paquete del sistema
 //! (/android2rust/apps/*.apk) con la VM/framework/GUI Rust del
 //! port y pinta a resolución nativa del panel (720x1560 en el
 //! M11, densidad 2.0/320dpi = 360x780dp lógicos, sin bandas ni
@@ -594,7 +594,7 @@ fn ensure_block_node(name: &str) -> String {
 /// ¿Está el sistema instalado bajo este directorio?
 fn system_at(dir: &str) -> bool {
     Path::new(dir)
-        .join("android2rust/apps/launcher2.apk")
+        .join("android2rust/apps/launcher.apk")
         .exists()
 }
 
@@ -1565,7 +1565,7 @@ impl Touch {
     }
 }
 
-// ---- Arranque del sistema (Launcher Froyo + corpus) ----
+// ---- Arranque del sistema (Launcher Éclair 2.0 + corpus) ----
 
 fn register(vm: &mut Vm, apk: &Apk) {
     let label = apk
@@ -1593,6 +1593,8 @@ fn register(vm: &mut Vm, apk: &Apk) {
             .home_activity()
             .map(|a| apk.manifest.qualified(a)),
         widget_providers: apk.widget_providers(),
+        min_sdk: apk.manifest.min_sdk,
+        target_sdk: apk.manifest.target_sdk,
     });
     // Runtime completo, igual que apk-run en host: sin esto,
     // ensure_application no conoce la clase Application del
@@ -1641,18 +1643,18 @@ fn register(vm: &mut Vm, apk: &Apk) {
 
 fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
     let apps_dir = PathBuf::from(SYSTEM_DIR).join("apps");
-    let launcher_path = apps_dir.join("launcher2.apk");
+    let launcher_path = apps_dir.join("launcher.apk");
     let launcher_bytes = std::fs::read(&launcher_path).map_err(|e| {
         format!(
             "leyendo {}: {e}. El paquete del sistema debe estar en {SYSTEM_DIR}/apps/",
             launcher_path.display()
         )
     })?;
-    let apk = Apk::open(&launcher_bytes).map_err(|e| format!("abriendo Launcher2: {e}"))?;
+    let apk = Apk::open(&launcher_bytes).map_err(|e| format!("abriendo Launcher Éclair 2.0: {e}"))?;
     let activity = apk
         .manifest
         .entry_activity()
-        .ok_or("Launcher2 sin activity de entrada")?;
+        .ok_or("Launcher Éclair sin activity de entrada")?;
     let qualified = apk.manifest.qualified(activity);
     let descriptor = format!("L{};", qualified.replace('.', "/"));
     let app_descriptor = apk
@@ -1672,6 +1674,7 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
         .home_activity()
         .map(|a| apk.manifest.qualified(a));
     let widget_providers = apk.widget_providers();
+    let (min_sdk, target_sdk) = (apk.manifest.min_sdk, apk.manifest.target_sdk);
     let mut vm = Vm::new(apk.dex);
     // Pantalla completa nativa ANTES de instalar/arrancar apps:
     // DisplayMetrics/dimens/inflación con la densidad real
@@ -1694,9 +1697,11 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
         launcher_activity,
         home_activity,
         widget_providers,
+        min_sdk,
+        target_sdk,
     });
     // Runtime del Launcher con su Application del manifiesto
-    // (com.android.launcher2.LauncherApplication), igual que
+    // (com.android.launcher.LauncherApplication), igual que
     // apk-run: dex None porque ya es el DEX 0 de la VM.
     {
         let activities: Vec<PackageActivity> = apk
@@ -1737,7 +1742,7 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
             if path.extension().map(|e| e == "apk").unwrap_or(false)
                 && path
                     .file_name()
-                    .map(|n| n != "launcher2.apk")
+                    .map(|n| n != "launcher.apk")
                     .unwrap_or(false)
             {
                 match std::fs::read(&path)
@@ -1863,7 +1868,7 @@ fn boot(display_w: usize, display_h: usize) -> Result<Vm, String> {
     vm.call_instance(act, "onResume", "()V", &[act])
         .map_err(|e| describe(&vm, &e))?;
     let _ = vm.refresh_adapters();
-    log("Launcher Froyo 2.2 arrancado en el Galaxy M11");
+    log("Launcher Éclair 2.0 arrancado en el Galaxy M11");
     Ok(vm)
 }
 
@@ -2108,8 +2113,9 @@ impl BootAnimation {
 /// logo «asteroid» con barrido de brillo) embebida en el init:
 /// assets/bootanimation/0001..0060.png, reescalados a 648x106
 /// y cuantizados a paleta (430 KB en total; los originales
-/// 1867x305 quedan en su zip). Fondo blanco: el logo es
-/// oscuro con transparencia.
+/// 1867x305 quedan en su zip). Fondo negro (v30, pedido por
+/// Raúl): el logo oscuro con transparencia se compone sobre
+/// negro tal cual, sin recolorearlo.
 const BOOT_FRAMES: [&[u8]; 60] = [
     include_bytes!("../assets/bootanimation/0001.png"),
     include_bytes!("../assets/bootanimation/0002.png"),
@@ -2193,10 +2199,10 @@ fn boot_animation_loop(
     }
     let (x0, y0) = ((width - lw) / 2, (height - lh) / 2);
     let mut fb = Framebuffer::open()?;
-    let mut frame = vec![0xffff_ffffu32; width * height];
+    let mut frame = vec![0xff00_0000u32; width * height];
     fb.blit(&frame);
     log(&format!(
-        "bootanimation de Raúl: 60 fotogramas en bucle a 30 fps, logo {lw}x{lh} centrado en {width}x{height} sobre blanco"
+        "bootanimation de Raúl: 60 fotogramas en bucle a 30 fps, logo {lw}x{lh} centrado en {width}x{height} sobre negro"
     ));
     let start = std::time::Instant::now();
     while !stop.load(Ordering::Relaxed) {
@@ -2208,8 +2214,8 @@ fn boot_animation_loop(
                 let sx = (x * fw / lw).min(fw - 1);
                 let p = img.pixels[sy * fw + sx];
                 let a = ((p >> 24) & 0xff) as u32;
-                // Alfa sobre blanco.
-                let blend = |c: u32| (c * a + 255 * (255 - a)) / 255;
+                // Alfa sobre negro.
+                let blend = |c: u32| c * a / 255;
                 let (r, g, b) = (
                     blend((p >> 16) & 0xff),
                     blend((p >> 8) & 0xff),
@@ -2273,6 +2279,11 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut press: Option<(f32, f32)> = None; // origen
     let mut last: (f32, f32) = (0.0, 0.0);
     let mut scrolling = false;
+    // Arrastre del tirador SlidingDrawer (v30): en el M11 el
+    // init solo hacía scroll_at y nunca llamaba a drag_drawer,
+    // así que el cajón solo subía de toque. Mientras esto sea
+    // true el gesto es del cajón, no del scroll ni del clic.
+    let mut drawer_dragging = false;
     let mut scroll_target: (i32, i32) = (0, 0);
     // Velocidad reciente para la inercia al soltar (px/ms).
     let mut move_hist: Vec<(std::time::Instant, f32)> = Vec::new();
@@ -2306,7 +2317,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut battery_state: Option<Option<(u8, bool)>> = None;
     let mut battery_next = std::time::Instant::now();
     log(&format!(
-        "loop v26: estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v30: arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2351,6 +2362,12 @@ fn run_launcher(fb: &mut Framebuffer) {
             // las apps.
             match (screen, ev) {
                 (_, TouchEvent::Power) => {
+                    if drawer_dragging {
+                        if let Some((px, py)) = press {
+                            let _ = vm.drag_drawer(px as i32, py as i32, last.1 as i32, true);
+                        }
+                        drawer_dragging = false;
+                    }
                     press = None;
                     scrolling = false;
                     fling_px_frame = 0.0;
@@ -2401,13 +2418,34 @@ fn run_launcher(fb: &mut Framebuffer) {
                     press = Some((x, y));
                     last = (x, y);
                     scrolling = false;
+                    drawer_dragging = false;
                     fling_px_frame = 0.0;
                     move_hist.clear();
                     move_hist.push((std::time::Instant::now(), y));
                 }
                 TouchEvent::Move(x, y) => {
                     if let Some((px, py)) = press {
-                        if !scrolling
+                        // El tirador del cajón manda sobre el scroll:
+                        // si el dedo empezó en el handle del
+                        // SlidingDrawer, el cajón sigue al dedo
+                        // (función normal), no sube de golpe al soltar.
+                        if drawer_dragging {
+                            // Ya capturado: sigue al dedo siempre,
+                            // también al volver cerca del origen.
+                            let _ = vm.drag_drawer(px as i32, py as i32, y as i32, false);
+                            last = (x, y);
+                        } else if !scrolling
+                            && py > status_h
+                            && py < nav_top
+                            && (y - py).abs() > slop
+                            && vm
+                                .drag_drawer(px as i32, py as i32, y as i32, false)
+                                .unwrap_or(false)
+                        {
+                            drawer_dragging = true;
+                            last = (x, y);
+                        } else if !drawer_dragging
+                            && !scrolling
                             && py > status_h
                             && py < nav_top
                             && ((x - px).abs() > slop || (y - py).abs() > slop)
@@ -2430,7 +2468,16 @@ fn run_launcher(fb: &mut Framebuffer) {
                 }
                 TouchEvent::Up(x, y) => {
                     if let Some((px, py)) = press.take() {
-                        if scrolling {
+                        if drawer_dragging {
+                            // Soltar el tirador: el cajón se asienta
+                            // abierto o cerrado según dónde quedó el
+                            // dedo. Sin clic ni inercia después.
+                            let _ = vm.drag_drawer(px as i32, py as i32, y as i32, true);
+                            drawer_dragging = false;
+                            scrolling = false;
+                            fling_px_frame = 0.0;
+                            log_fast("cajón asentado tras arrastre");
+                        } else if scrolling {
                             // Inercia: velocidad media de los
                             // últimos 100 ms, acotada.
                             if let (Some(&(t0, y0)), Some(&(t1, y1))) =
@@ -2483,6 +2530,12 @@ fn run_launcher(fb: &mut Framebuffer) {
                     }
                 }
                 TouchEvent::PrimarySwitch(x, y) => {
+                    if drawer_dragging {
+                        if let Some((px, py)) = press {
+                            let _ = vm.drag_drawer(px as i32, py as i32, last.1 as i32, true);
+                        }
+                        drawer_dragging = false;
+                    }
                     press = Some((x, y));
                     last = (x, y);
                     scrolling = false;
