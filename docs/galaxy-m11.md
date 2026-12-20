@@ -1219,3 +1219,30 @@ están los 60, arranca en negro hasta el escritorio). La HTTPS (`tls`,
 por defecto) necesita compilador C para aarch64 por `ring`; sin él,
 `--no-default-features` compila el init solo con Rust, pero sin HTTPS
 (Market 2 no descarga).
+
+## v35: menú de apagado, ANR y red sin conexión (2026-12-20)
+
+Diagnóstico con el puente USB en el M11 real (v34): Ubuntu ve el
+gadget (`1d6b:0104`, el kernel de Samsung reescribe los textos a
+«SAMSUNG_Android», así que asteroid-ctl y la regla udev reconocen
+los ids). Abrir Market 2 dejó el bucle principal parado más de 90 s
+quemando CPU; el watchdog del kernel dejó de alimentarse y reinició
+el móvil (`sec_debug.reset_reason=0x4`): ese era el «se atasca el
+teléfono entero». En el PC, con la misma build, Market 2 abre en
+84 ms; el M11 no tiene red (nadie levanta Wi-Fi) y la resolución DNS
+no tenía plazo y corría en el hilo de la interfaz.
+
+- Red: sin ninguna ruta que no sea `lo`, las conexiones fallan al
+  instante («sin red»); DNS en hilo propio con plazo de 3 s.
+- ANR: si el bucle lleva 8 s parado, la VM para el código de la app
+  y se vuelve al Launcher (log «ANR: …»), en vez de reiniciar.
+- `asteroid-ctl sample [ms]`: qué métodos Java ejecuta el hilo de la
+  interfaz, contestado desde el hilo del puente (funciona colgado);
+  también se adjunta a cada «hilo principal sin responder».
+- Menú de apagado de Android 2 («Opciones del teléfono»): Power
+  mantenido 0,7 s → Apagar / Reiniciar / Reiniciar en modo recovery.
+  Power corto sigue bloqueando. `asteroid-ctl reboot recovery`
+  reinicia en TWRP desde el PC.
+
+Pendiente medido: con el móvil cargando, el icono animado de batería
+repinta la pantalla entera cada segundo (40 ms por frame en el M11).

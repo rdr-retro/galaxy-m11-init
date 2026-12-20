@@ -1380,6 +1380,10 @@ enum TouchEvent {
     /// táctil: sin incluirlo en el filtro de apertura el init
     /// ni siquiera abría ese dispositivo.
     Power,
+    /// Power pulsado / soltado (v34): pulsación corta = Power de
+    /// siempre (bloqueo), mantener 0,7 s = menú de apagado.
+    PowerDown,
+    PowerUp,
 }
 
 impl Touch {
@@ -1586,7 +1590,8 @@ impl Touch {
                         (EV_KEY, KEY_BACK) if ev.value == 1 => out.push(TouchEvent::Back),
                         (EV_KEY, KEY_HOME) if ev.value == 1 => out.push(TouchEvent::Home),
                         (EV_KEY, KEY_MENU) if ev.value == 1 => out.push(TouchEvent::Menu),
-                        (EV_KEY, KEY_POWER) if ev.value == 1 => out.push(TouchEvent::Power),
+                        (EV_KEY, KEY_POWER) if ev.value == 1 => out.push(TouchEvent::PowerDown),
+                        (EV_KEY, KEY_POWER) if ev.value == 0 => out.push(TouchEvent::PowerUp),
                         (EV_SYN, SYN_REPORT) => self.flush(fb_w, fb_h, &mut out),
                         _ => {}
                     }
@@ -2271,10 +2276,102 @@ fn start_bridge() -> Option<asteroid_bridge::Bridge> {
         .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or_else(|| "asteroid-m11".to_string());
     log(&format!("puente usb: preparando gadget ACM (serie {serial})"));
+    asteroid_bridge::server::set_local_handler(Box::new(bridge_local));
     Some(asteroid_bridge::Bridge::usb_device(
         serial,
         std::sync::Arc::new(|m: &str| log(m)),
     ))
+}
+
+/// Apagar / reiniciar / reiniciar en recovery (menú de apagado y
+/// `asteroid-ctl reboot`). Vuelca discos antes: el sistema vive en
+/// /cache y el log también.
+fn system_reboot(mode: &str) {
+    log_sync(&format!("reinicio pedido: {mode}"));
+    unsafe {
+        libc::sync();
+        for target in ["/android2rust", "/cache"] {
+            let t = cstr(target);
+            libc::mount(
+                std::ptr::null(),
+                t.as_ptr(),
+                std::ptr::null(),
+                libc::MS_REMOUNT | libc::MS_RDONLY,
+                std::ptr::null(),
+            );
+        }
+        libc::sync();
+        match mode {
+            "off" => {
+                libc::reboot(libc::LINUX_REBOOT_CMD_POWER_OFF);
+            }
+            "recovery" => {
+                let arg = cstr("recovery");
+                libc::syscall(
+                    libc::SYS_reboot,
+                    libc::LINUX_REBOOT_MAGIC1,
+                    libc::LINUX_REBOOT_MAGIC2,
+                    libc::LINUX_REBOOT_CMD_RESTART2,
+                    arg.as_ptr(),
+                );
+            }
+            _ => {
+                libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
+            }
+        }
+    }
+    log_sync(&format!("reinicio {mode} falló: {}", std::io::Error::last_os_error()));
+}
+
+/// Órdenes que el hilo del puente atiende sin el bucle principal:
+/// funcionan aunque una app tenga el sistema colgado.
+fn bridge_local(request: &asteroid_bridge::Request) -> Option<asteroid_bridge::Response> {
+    use asteroid_bridge::{Request, Response};
+    match request {
+        Request::Sample(ms) => Some(Response::text(android2_vm::hang::sample(
+            50_000,
+            Duration::from_millis(*ms as u64),
+        ))),
+        Request::Reboot(mode) => {
+            let mode = mode.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                system_reboot(&mode);
+            });
+            Some(Response::text(format!("reiniciando: {}", request.to_line())))
+        }
+        _ => None,
+    }
+}
+
+/// Pantalla de aviso mientras se apaga/reinicia.
+fn power_message(fb: &mut Framebuffer, text: &str) {
+    use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
+    let (width, height) = (fb.width, fb.height);
+    let mut px = vec![0xff00_0000u32; width * height];
+    if let Ok(font) = FontArc::try_from_slice(include_bytes!("../../vm/assets/fonts/DroidSans.ttf")) {
+        let scaled = font.as_scaled(PxScale::from(22.0 * (width as f32 / 320.0).max(1.0)));
+        let total: f32 = text.chars().map(|c| scaled.h_advance(scaled.glyph_id(c))).sum();
+        let mut cx = ((width as f32 - total) / 2.0).max(0.0);
+        let baseline = height as f32 / 2.0;
+        for ch in text.chars() {
+            let glyph = scaled.scaled_glyph(ch);
+            let advance = scaled.h_advance(glyph.id);
+            if let Some(outlined) = font.outline_glyph(ab_glyph::Glyph { position: ab_glyph::point(cx, baseline), ..glyph }) {
+                let b = outlined.px_bounds();
+                outlined.draw(|gx, gy, cov| {
+                    let x = b.min.x as i32 + gx as i32;
+                    let y = b.min.y as i32 + gy as i32;
+                    if x >= 0 && (x as usize) < width && y >= 0 && (y as usize) < height {
+                        let v = (cov.clamp(0.0, 1.0) * 255.0) as u32;
+                        px[y as usize * width + x as usize] = 0xff00_0000 | v << 16 | v << 8 | v;
+                    }
+                });
+            }
+            cx += advance;
+        }
+    }
+    fb.blit(&px);
 }
 
 /// Log del init + del framework para `asteroid-ctl log/errors`.
@@ -2320,15 +2417,30 @@ fn run_launcher(fb: &mut Framebuffer) {
     let heartbeat = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let boot_instant = std::time::Instant::now();
     let mut watchdog = open_watchdog();
-    if let Some(mut wd) = watchdog.take() {
+    {
+        // ANR (v34): si el bucle lleva 8 s sin dar vuelta (una app
+        // atascada), se para el código de la app y el bucle vuelve
+        // al Launcher, como «La aplicación no responde» de Android.
+        // Antes el watchdog del kernel reiniciaba el móvil entero.
         let hb = heartbeat.clone();
-        std::thread::spawn(move || loop {
-            let last = hb.load(std::sync::atomic::Ordering::Relaxed);
-            let now = boot_instant.elapsed().as_secs();
-            if now.saturating_sub(last) < 15 {
-                let _ = wd.write_all(b"\0");
+        std::thread::spawn(move || {
+            let mut anr_for = u64::MAX;
+            loop {
+                let last = hb.load(std::sync::atomic::Ordering::Relaxed);
+                let now = boot_instant.elapsed().as_secs();
+                let stalled = now.saturating_sub(last);
+                if stalled >= 8 && last > 0 && anr_for != last {
+                    anr_for = last;
+                    log_sync(&format!("ANR: bucle principal parado {stalled} s; parando la app"));
+                    android2_vm::hang::interrupt();
+                }
+                if stalled < 15 {
+                    if let Some(wd) = watchdog.as_mut() {
+                        let _ = wd.write_all(b"\0");
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(1));
             }
-            std::thread::sleep(Duration::from_secs(2));
         });
     }
     marker("04-cargando-launcher");
@@ -2418,8 +2530,9 @@ fn run_launcher(fb: &mut Framebuffer) {
         std::collections::VecDeque::new();
     let mut waiting: Vec<(asteroid_bridge::Incoming, std::time::Instant, u64, BridgeWait)> = Vec::new();
     let mut last_pass = std::time::Instant::now();
+    let mut power_down_at: Option<std::time::Instant> = None;
     log(&format!(
-        "loop v34: puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v35: menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2454,6 +2567,18 @@ fn run_launcher(fb: &mut Framebuffer) {
                     }
                 }
                 vm.set_status_bar_state(state);
+            }
+        }
+        // ANR: la app atascada ya ha sido parada; vuelta al Launcher.
+        if android2_vm::hang::take_interrupt() {
+            let fg = vm.foreground_activity().unwrap_or("-").to_string();
+            log_sync(&format!("ANR: {fg} no respondía; parada y vuelta al Launcher"));
+            press = None;
+            scrolling = false;
+            fling_px_frame = 0.0;
+            match vm.press_home() {
+                Ok(what) => log(&format!("ANR: {what}")),
+                Err(e) => log(&format!("ANR: inicio bloqueado: {e:?}")),
             }
         }
         // Respuestas pendientes del puente cuya acción ya se dibujó.
@@ -2617,6 +2742,35 @@ fn run_launcher(fb: &mut Framebuffer) {
                 }
                 injected.pop_front();
                 events.push(ev);
+            }
+        }
+        // Power: corto = bloqueo de siempre; mantenido = menú.
+        let events: Vec<TouchEvent> = {
+            let mut out = Vec::with_capacity(events.len());
+            for ev in events {
+                match ev {
+                    TouchEvent::PowerDown => {
+                        if screen == Screen::On {
+                            power_down_at = Some(std::time::Instant::now());
+                        } else {
+                            out.push(TouchEvent::Power);
+                        }
+                    }
+                    TouchEvent::PowerUp => {
+                        if power_down_at.take().is_some() {
+                            out.push(TouchEvent::Power);
+                        }
+                    }
+                    other => out.push(other),
+                }
+            }
+            out
+        };
+        if let Some(t) = power_down_at {
+            if t.elapsed() >= Duration::from_millis(700) {
+                power_down_at = None;
+                vm.open_power_menu();
+                log("power mantenido: menú de apagado");
             }
         }
         for ev in events {
@@ -2834,8 +2988,17 @@ fn run_launcher(fb: &mut Framebuffer) {
                     Err(e) => log_fast(&format!("menú bloqueado: {e:?}")),
                 },
                 // Interceptado arriba, nunca llega aquí.
-                TouchEvent::Power => {}
+                TouchEvent::Power | TouchEvent::PowerDown | TouchEvent::PowerUp => {}
             }
+        }
+        if let Some(action) = vm.take_power_action() {
+            let (mode, text) = match action {
+                android2_vm::gui::PowerAction::PowerOff => ("off", "Apagando..."),
+                android2_vm::gui::PowerAction::Reboot => ("normal", "Reiniciando..."),
+                android2_vm::gui::PowerAction::Recovery => ("recovery", "Reiniciando en modo recovery..."),
+            };
+            power_message(fb, text);
+            system_reboot(mode);
         }
         // Inicio mantenido: recientes sin esperar a soltar.
         if nav_held {
@@ -2993,7 +3156,11 @@ fn run_launcher(fb: &mut Framebuffer) {
         // riesgo). Reabrir puede tardar un poco más; a cambio el
         // escritorio queda quieto y predecible.
         // Acción del puente en curso: no dormir el poll largo.
-        let timeout_ms = if injected.is_empty() && waiting.is_empty() { timeout_ms } else { timeout_ms.min(8) };
+        let timeout_ms = if injected.is_empty() && waiting.is_empty() && power_down_at.is_none() {
+            timeout_ms
+        } else {
+            timeout_ms.min(8)
+        };
         let loop_ms = loop_start.elapsed().as_millis();
         if loop_ms > 2_000 {
             log(&format!(

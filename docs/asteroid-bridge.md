@@ -75,6 +75,8 @@ asteroid-ctl watch [seg]             muestra los errores nuevos según aparecen
 asteroid-ctl tree                    árbol de vistas de la ventana
 asteroid-ctl threads                 hilos Java de la VM
 asteroid-ctl ping                    latencia del puente
+asteroid-ctl sample [ms]             qué ejecuta el hilo de la interfaz (funciona aunque esté colgado)
+asteroid-ctl reboot [normal|recovery|off]   reiniciar el móvil (recovery = TWRP)
 ```
 
 `--target usb|local|/dev/ttyACMx|/ruta.sock` elige destino; por
@@ -99,7 +101,11 @@ asteroid-ctl perf
   texto, menú, aperturas con tiempos y `bench`.
 - Puerto serie: probado con un pseudo-terminal, que usa la misma capa
   tty que `ttyGS0`: modo raw, PNG binario íntegro y ruido `AT` previo.
-- **Sin probar en el M11 todavía.** El kernel 4.19 de Samsung debe
+- **Probado en el M11 (v34)**: el gadget ACM se vincula a
+  `7000000.dwc3` y Ubuntu lo ve como `/dev/ttyACM0`. El kernel de
+  Samsung reescribe fabricante y producto («SAMSUNG_Android»), así
+  que se reconoce por los ids `1d6b:0104`.
+- (Nota original) **Sin probar en el M11 todavía.** El kernel 4.19 de Samsung debe
   traer configfs y la función ACM (Samsung la usa para su
   «SAMSUNG Mobile USB Modem»). Si falta algo, el init lo deja en
   `init.log` («puente usb no disponible: …», con la lista de UDC y
