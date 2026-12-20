@@ -219,12 +219,34 @@ static INSPECT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// escritorio) guardado en /cache/android2rust/camera-probe.txt.
 /// Solo lectura: no ejecuta binarios del fabricante ni monta /vendor.
 /// Es el paso previo a la mini-capa vendor: saber HAL, proveedor y ABI.
+/// Resumen accionable v42: qué hay y qué falta para la mini-capa.
+pub(super) fn summarize(report: &str) -> String {
+    let has = |needle: &str| report.to_ascii_lowercase().contains(needle);
+    let mut out = String::from("RESUMEN CAMARA v42\n");
+    for (label, needle) in [
+        ("HAL proveedor camara", "camera.provider"),
+        ("daemon Qualcomm mm-qcamera", "mm-qcamera"),
+        ("hwservicemanager (system)", "hwservicemanager"),
+        ("linker bionic", "linker"),
+        ("gralloc", "gralloc"),
+        ("VINTF camara", "vintf:"),
+    ] {
+        out += &format!("{label}: {}\n", if has(needle) { "SI" } else { "NO visto" });
+    }
+    out += if has("camera.provider") {
+        "SIGUIENTE: mini-capa vendor (bionic+binder+hwservicemanager+HAL); enviar este archivo a Muse.\n"
+    } else {
+        "SIGUIENTE: enviar este archivo a Muse; sin proveedor en inventario no se arranca nada a ciegas.\n"
+    };
+    out
+}
+
 pub(super) fn probe_and_store() -> String {
     let report = match inspect() {
         Ok(r) => r,
         Err(e) => e,
     };
-    let mut out = String::from("camera-probe v41 (solo lectura, sin ejecutar vendor)\n");
+    let mut out = String::from("camera-probe v42 (solo lectura, sin ejecutar vendor)\n");
     for node in [
         "/dev/binder",
         "/dev/hwbinder",
@@ -242,8 +264,11 @@ pub(super) fn probe_and_store() -> String {
             }
         );
     }
+    out += &summarize(&report);
     out += &report;
+    // Exportable fácil: cache + SD externa (visible en TWRP/PC).
     let _ = fs::write("/cache/android2rust/camera-probe.txt", &out);
+    let _ = fs::write("/external_sd/camera-probe.txt", &out);
     out
 }
 
@@ -323,9 +348,11 @@ fn inventory(root: &Path) -> io::Result<String> {
             if !(lower.contains("camera")
                 || lower.contains("qcam")
                 || lower.contains("chromatix")
+                || lower.contains("gralloc")
                 || matches!(
                     lower.as_str(),
                     "linker" | "linker64" | "libc.so" | "manifest.xml"
+                        | "hwservicemanager" | "servicemanager"
                 )
                 || dir.ends_with("/camera"))
             {
@@ -389,6 +416,14 @@ mod tests {
         assert_ne!(FLAGS & libc::MS_RDONLY, 0);
         assert_ne!(FLAGS & libc::MS_NOEXEC, 0);
         assert!(table((259, 40), &[(1, 512)]).is_err());
+    }
+
+    #[test]
+    fn summary_is_actionable() {
+        let s = summarize("bin/hw/android.hardware.camera.provider@2.4-service ELF32\nvintf: camera\n");
+        assert!(s.contains("HAL proveedor camara: SI"));
+        assert!(s.contains("mini-capa vendor"));
+        assert!(summarize("nada").contains("NO visto"));
     }
 
     #[test]
