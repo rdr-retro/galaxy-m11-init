@@ -1275,3 +1275,23 @@ llamaba a `vm.enable_threads()` (los hilos reales llegaron en
 `doInBackground` corría dentro del bucle de la interfaz. Ahora
 Thread/AsyncTask van en hilos del sistema también en el M11, y el
 tiempo libre del bucle (hasta 12 ms por vuelta) es para ellos.
+
+## v38: pantalla de bloqueo de Android 2.2 y multitarea (2026-12-20)
+
+- Pantalla de bloqueo real de Froyo como componente de la VM
+  (`gui/keyguard.rs`), con las imágenes originales de framework-res
+  hdpi (`assets/lockscreen`, AOSP android-2.2_r1, Apache 2.0):
+  fondo de pantalla con velo, «(Sin cobertura)», reloj grande, fecha
+  («domingo 20 de diciembre»), «Cargando (N%)»/«Cargado», y el
+  `SlidingTab`: la pestaña verde desbloquea al pasar 2/3 del ancho,
+  la del altavoz alterna el modo silencio (AudioManager pasa a
+  VIBRATE/NORMAL). Power mantenido saca el menú de apagado encima.
+  En el PC: `asteroid-ctl power` bloquea; `swipe` mueve las pestañas.
+- Multitarea medida en el M11 (v37): abrir una app desde otra apilaba
+  una segunda instancia y Market/Calculadora fallaban; `launch` pasa
+  ahora por Inicio como una persona. Al echar una app aparcada por el
+  límite de 3 se perdían sus recursos y el siguiente arranque en frío
+  no tenía layouts: vuelven al runtime del paquete. En el PC, 12
+  cambios seguidos sin errores; reabrir una app viva, 31-76 ms.
+- `AudioManager.getRingerMode` devolvía SILENT (0) por defecto; ahora
+  NORMAL (2), como un teléfono recién encendido.

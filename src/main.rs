@@ -2092,70 +2092,6 @@ fn error_framebuffer(msg: &str, width: usize, height: usize) -> Vec<u32> {
     px
 }
 
-/// Pantalla de bloqueo simple y honesta (v21): fondo negro,
-/// hora y fecha del reloj del sistema (UTC, igual que la barra
-/// de estado) y tocar para desbloquear. Sin PIN ni patrón:
-/// eso sería fingir una seguridad que el port aún no tiene.
-fn lock_framebuffer(width: usize, height: usize) -> Vec<u32> {
-    use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
-    let mut px = vec![0xff00_0000u32; width * height];
-    let Ok(font) = FontArc::try_from_slice(include_bytes!("../../vm/assets/fonts/DroidSans.ttf"))
-    else {
-        return px;
-    };
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let clock = format!("{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60);
-    // Fecha civil desde días epoch (algoritmo de Hinnant).
-    let days = (secs / 86400) as i64 + 719468;
-    let era = days.div_euclid(146097);
-    let doe = days.rem_euclid(146097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    let date = format!("{day:02}/{month:02}/{year}");
-    let draw_centered = |text: &str, y0: f32, size: f32, color: u32, px: &mut Vec<u32>| {
-        let scaled = font.as_scaled(PxScale::from(size));
-        let text_w: f32 = text.chars()
-            .map(|ch| scaled.h_advance(scaled.scaled_glyph(ch).id))
-            .sum();
-        let mut cx = (width as f32 - text_w) / 2.0;
-        for ch in text.chars() {
-            let glyph = scaled.scaled_glyph(ch);
-            let advance = scaled.h_advance(glyph.id);
-            if let Some(outlined) = font.outline_glyph(glyph) {
-                let bounds = outlined.px_bounds();
-                outlined.draw(|gx, gy, cov| {
-                    let x = (cx + bounds.min.x) as i32 + gx as i32;
-                    let y = (y0 + bounds.min.y) as i32 + gy as i32;
-                    if x >= 0 && (x as usize) < width && y >= 0 && (y as usize) < height
-                        && cov > 0.3
-                    {
-                        px[y as usize * width + x as usize] = color;
-                    }
-                });
-            }
-            cx += advance;
-        }
-    };
-    let scale = (width as f32 / 360.0).max(1.0);
-    draw_centered(&clock, height as f32 * 0.30, 64.0 * scale, 0xffff_ffff, &mut px);
-    draw_centered(&date, height as f32 * 0.30 + 84.0 * scale, 22.0 * scale, 0xffbb_bb_bb, &mut px);
-    draw_centered(
-        "Toca para desbloquear",
-        height as f32 * 0.82,
-        20.0 * scale,
-        0xff88_88_88,
-        &mut px,
-    );
-    px
-}
-
 fn reap_zombies() {
     unsafe {
         let mut status = 0;
@@ -2576,7 +2512,6 @@ fn run_launcher(fb: &mut Framebuffer) {
     #[derive(PartialEq, Clone, Copy)]
     enum Screen { On, Off, Locked }
     let mut screen = Screen::On;
-    let mut lock_minute: u64 = u64::MAX;
     // Umbral de arrastre: 12dp a la densidad del panel.
     let slop = 12.0 * density_for_width(fb.width);
     let status_h = 35.0 * density_for_width(fb.width); // v26 wider UI bar
@@ -2601,7 +2536,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut last_pass = std::time::Instant::now();
     let mut power_down_at: Option<std::time::Instant> = None;
     log(&format!(
-        "loop v37: hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v38: pantalla de bloqueo real de Android 2.2 (pestañas), multitarea al cambiar de app, hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2819,7 +2754,9 @@ fn run_launcher(fb: &mut Framebuffer) {
             for ev in events {
                 match ev {
                     TouchEvent::PowerDown => {
-                        if screen == Screen::On {
+                        // Mantenido también sobre la pantalla de bloqueo
+                        // (en Froyo el menú de apagado sale encima).
+                        if screen != Screen::Off {
                             power_down_at = Some(std::time::Instant::now());
                         } else {
                             out.push(TouchEvent::Power);
@@ -2870,32 +2807,49 @@ fn run_launcher(fb: &mut Framebuffer) {
                         }
                         Screen::Off => {
                             wake_display();
-                            let px = lock_framebuffer(fb.width, fb.height);
-                            fb.blit(&px);
-                            prev_pixels = px;
-                            lock_minute = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_secs() / 60)
-                                .unwrap_or(0);
+                            // Pantalla de bloqueo real de Android 2.2
+                            // (v38): la dibuja la VM, con pestañas.
+                            vm.lock_screen();
+                            if let Some(frame) = vm.render_gui(fb.width, fb.height) {
+                                fb.blit(&frame.pixels);
+                                prev_pixels = frame.pixels;
+                            } else {
+                                prev_pixels = Vec::new();
+                            }
                             screen = Screen::Locked;
-                            log("power: pantalla de bloqueo");
+                            log("power: pantalla de bloqueo de Android 2.2");
                         }
                     }
                     continue;
                 }
                 (Screen::Off, _) => continue,
-                (Screen::Locked, TouchEvent::Down(..)) => {
-                    screen = Screen::On;
-                    press = None;
-                    // Repintado completo del escritorio: el frame
-                    // anterior es la pantalla de bloqueo.
-                    if let Some(frame) = vm.render_gui(fb.width, fb.height) {
-                        fb.blit(&frame.pixels);
-                        prev_pixels = frame.pixels;
-                    } else {
-                        prev_pixels = Vec::new();
+                // Menú de apagado abierto encima del bloqueo: sus
+                // toques y Atrás van al menú.
+                (Screen::Locked, TouchEvent::Up(x, y)) if vm.power_menu_open() => {
+                    if let Ok(Some(what)) = vm.click_at(x as i32, y as i32) {
+                        log(&format!("bloqueo: {what}"));
                     }
-                    log("desbloqueado al tocar");
+                    continue;
+                }
+                (Screen::Locked, TouchEvent::Back) if vm.power_menu_open() => {
+                    vm.close_power_menu();
+                    continue;
+                }
+                (Screen::Locked, _) if vm.power_menu_open() => continue,
+                (Screen::Locked, TouchEvent::Down(x, y) | TouchEvent::Move(x, y) | TouchEvent::Up(x, y)) => {
+                    let phase = match ev {
+                        TouchEvent::Down(..) => 0,
+                        TouchEvent::Move(..) => 1,
+                        _ => 2,
+                    };
+                    if let Some(what) = vm.keyguard_touch(phase, x as i32, y as i32) {
+                        log(&format!("pantalla de bloqueo: {what}"));
+                        if !vm.is_locked() {
+                            screen = Screen::On;
+                            press = None;
+                            prev_pixels = Vec::new();
+                        }
+                    }
                     continue;
                 }
                 (Screen::Locked, _) => continue,
@@ -3087,21 +3041,9 @@ fn run_launcher(fb: &mut Framebuffer) {
         } else if fling_px_frame != 0.0 && press.is_none() {
             fling_px_frame = 0.0;
         }
-        if screen != Screen::On {
-            // Apagado/bloqueado: no renderizar apps. En bloqueo
-            // solo se repinta el reloj cuando cambia el minuto.
-            if screen == Screen::Locked {
-                let minute = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() / 60)
-                    .unwrap_or(0);
-                if minute != lock_minute {
-                    lock_minute = minute;
-                    let px = lock_framebuffer(fb.width, fb.height);
-                    fb.blit(&px);
-                    prev_pixels = px;
-                }
-            }
+        if screen == Screen::Off {
+            // Apagado: no renderizar. Bloqueado sí: la VM pinta la
+            // pantalla de bloqueo (reloj, batería, pestañas).
             last_pass = std::time::Instant::now();
             touch.wait(if injected.is_empty() && waiting.is_empty() { 50 } else { 8 });
             continue;
