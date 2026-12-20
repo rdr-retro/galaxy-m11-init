@@ -213,7 +213,44 @@ fn run() -> Result<String, String> {
     }
 }
 
+static INSPECT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Sonda v41: inventario automático (hilo de fondo, tras arrancar el
+/// escritorio) guardado en /cache/android2rust/camera-probe.txt.
+/// Solo lectura: no ejecuta binarios del fabricante ni monta /vendor.
+/// Es el paso previo a la mini-capa vendor: saber HAL, proveedor y ABI.
+pub(super) fn probe_and_store() -> String {
+    let report = match inspect() {
+        Ok(r) => r,
+        Err(e) => e,
+    };
+    let mut out = String::from("camera-probe v41 (solo lectura, sin ejecutar vendor)\n");
+    for node in [
+        "/dev/binder",
+        "/dev/hwbinder",
+        "/dev/vndbinder",
+        "/dev/ion",
+        "/dev/video0",
+        "/dev/media0",
+    ] {
+        out += &format!(
+            "{node}: {}\n",
+            if Path::new(node).exists() {
+                "presente"
+            } else {
+                "ausente"
+            }
+        );
+    }
+    out += &report;
+    let _ = fs::write("/cache/android2rust/camera-probe.txt", &out);
+    out
+}
+
 pub(super) fn inspect() -> Result<String, String> {
+    let _guard = INSPECT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if std::process::id() != 1 {
         return Err("solo disponible en el init del Galaxy M11".into());
     }
@@ -310,6 +347,16 @@ fn inventory(root: &Path) -> io::Result<String> {
             };
             let clean: String = name.chars().filter(|c| !c.is_control()).collect();
             found.push(format!("{dir}/{clean}{info}\n"));
+            // Manifiesto VINTF: líneas de cámara = versión exacta del HAL.
+            if clean == "manifest.xml" {
+                if let Ok(text) = fs::read_to_string(entry.path()) {
+                    for line in text.lines().filter(|l| l.contains("camera")) {
+                        let line: String =
+                            line.trim().chars().filter(|c| !c.is_control()).collect();
+                        found.push(format!("  vintf: {line}\n"));
+                    }
+                }
+            }
             if found.len() >= 512 {
                 found.push("… lista limitada a 512 archivos\n".into());
                 return Ok(found.concat());

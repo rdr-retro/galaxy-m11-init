@@ -2486,6 +2486,16 @@ fn run_launcher(fb: &mut Framebuffer) {
     // todo 8 s al pulsar Continuar). La Vm ya no se mueve de aquí.
     vm.enable_threads();
     log("hilos Java reales activados: AsyncTask/Thread fuera del hilo de la interfaz");
+    // Sonda de cámara v41: en fondo y con retraso para no competir
+    // con el arranque interactivo. Solo lectura del vendor.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(5));
+        let report = super_camera::probe_and_store();
+        let first = report.lines().nth(1).unwrap_or("");
+        log_sync(&format!(
+            "camera-probe v41 guardado en /cache/android2rust/camera-probe.txt ({first})"
+        ));
+    });
     marker("06-launcher-arrancado");
     let mut pending_registered = 0usize;
     // Estado del dedo principal.
@@ -2543,7 +2553,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut last_pass = std::time::Instant::now();
     let mut power_down_at: Option<std::time::Instant> = None;
     log(&format!(
-        "loop v40: diagnóstico de cámara mountsuper bajo demanda, iconos a densidad nativa, Navegador y Cámara de Android 4.0 (AOSP), pantalla de bloqueo real de Android 2.2 (pestañas), multitarea al cambiar de app, hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v41: sonda de cámara automática al arrancar (camera-probe.txt, solo lectura vendor) + mountsuper bajo demanda, iconos a densidad nativa, Navegador y Cámara de Android 4.0 (AOSP), pantalla de bloqueo real de Android 2.2 (pestañas), multitarea al cambiar de app, hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
