@@ -108,7 +108,9 @@ fail() { ui "ERROR: $1"; exit 1; }
 # conexión falla al instante, asteroid-ctl sample/reboot.
 # v36: el init contesta al momento las peticiones de firmware
 # (el táctil esperaba 60 s al kernel), asteroid-ctl dmesg/cat.
-ui "android2-rust para Galaxy M11 SM-M115F (v36, SIN wipe cache)"
+# v37: hilos Java reales en el móvil (AsyncTask fuera del hilo de
+# la interfaz): Market 2 ya no congela el sistema al pulsar Continuar.
+ui "android2-rust para Galaxy M11 SM-M115F (v37, SIN wipe cache)"
 BOOT=/dev/block/by-name/boot
 [ -e "$BOOT" ] || BOOT=/dev/block/bootdevice/by-name/boot
 [ -e "$BOOT" ] || fail "no encuentro la partición boot"
@@ -209,11 +211,11 @@ INIT_MAGIC=$(od -An -tx1 -N4 "$SYSROOT/android2rust-init" | tr -d ' ')
 [ "$INIT_MAGIC" = "7f454c46" ] || fail "android2rust-init no es ELF (magic $INIT_MAGIC), boot NO tocado"
 INIT_SIZE=$(stat -c %s "$SYSROOT/android2rust-init")
 ui "init ELF aarch64 estático: $INIT_SIZE bytes"
-echo "v36 instalado $STAMP en $SYSROOT init=$INIT_SIZE" > "$SYSROOT/install-v36.txt"
+echo "v37 instalado $STAMP en $SYSROOT init=$INIT_SIZE" > "$SYSROOT/install-v37.txt"
 sync
 
 # --- 3) Parche boot v8: kernel + ramdisk (bootpatch) ---
-ui "Parcheando boot v36 (skip_initramfs, Samsung, ramdisk)"
+ui "Parcheando boot v37 (skip_initramfs, Samsung, ramdisk)"
 cd /tmp/a2r && unzip -o "$ZIP" 'bootpatch' >/dev/null
 # BusyBox unzip puede devolver 0 aunque el patrón no exista (v19):
 # verificar de verdad que bootpatch salió del zip y es ejecutable.
@@ -228,7 +230,7 @@ MAGIC=$(dd if=/tmp/a2r/boot.img bs=8 count=1 2>/dev/null)
 [ "$MAGIC" = "ANDROID!" ] || fail "boot.img sin cabecera ANDROID! ($MAGIC), aborto sin escribir"
 # Diagnóstico a la SD: si v8 tampoco arranca, este archivo dice
 # cmdline, formatos y si skip_initramfs estaba en kernel/dtb.
-DIAG=$BACKUP_DIR/android2rust-diag-v36.txt
+DIAG=$BACKUP_DIR/android2rust-diag-v37.txt
 {
   echo "=== boot actual $STAMP ==="
   /tmp/a2r/bootpatch diag /tmp/a2r/boot.img
@@ -293,7 +295,7 @@ cd /tmp/a2r/rd
 rm -f init
 cp "$SYSROOT/android2rust-init" init || fail "no pude copiar el init al ramdisk, boot NO tocado"
 chmod 755 init
-echo v36 > android2rust-version
+echo v37 > android2rust-version
 # Puntos de montaje y nodos mínimos, por si el ramdisk stock no
 # los trae o es desde cero.
 mkdir -p proc sys dev cache external_sd android2rust tmp sdcard dev/pts
@@ -303,7 +305,7 @@ mknod dev/kmsg c 1 11 2>/dev/null; chmod 620 dev/kmsg 2>/dev/null
 find . | cpio -o -H newc 2>/dev/null | gzip -9 > /tmp/a2r/ramdisk-new.gz
 RD_LIST=$(gzip -dc /tmp/a2r/ramdisk-new.gz 2>/dev/null | cpio -t 2>/dev/null)
 echo "$RD_LIST" | grep -qx 'init' || echo "$RD_LIST" | grep -qx './init' || fail "ramdisk nuevo sin init en raíz, boot NO tocado"
-ui "ramdisk v36 ($BASE) verificado: $(stat -c %s /tmp/a2r/ramdisk-new.gz) bytes"
+ui "ramdisk v37 ($BASE) verificado: $(stat -c %s /tmp/a2r/ramdisk-new.gz) bytes"
 
 # Kernel comprimido: si es gzip y skip_initramfs no se ve en
 # crudo, descomprimir, parchear y recomprimir. Si la
@@ -383,15 +385,15 @@ else
   fail "verificación del boot falló de verdad; boot restaurado desde $BACKUP"
 fi
 {
-  echo "android2-rust v36 instalado $STAMP"
+  echo "android2-rust v37 instalado $STAMP"
   echo "sistema en $SYSROOT"
   echo "boot nuevo $NEW_BOOT_SIZE bytes verificado $VERIFIED"
   echo "sha256 $HASH_NEW"
   echo "copia previa $BACKUP"
-} > "$BACKUP_DIR/android2rust-install-v36.log" 2>/dev/null
-cp "$BACKUP_DIR/android2rust-install-v36.log" "$SYSROOT/install-v36.log" 2>/dev/null
+} > "$BACKUP_DIR/android2rust-install-v37.log" 2>/dev/null
+cp "$BACKUP_DIR/android2rust-install-v37.log" "$SYSROOT/install-v37.log" 2>/dev/null
 sync
-ui "Hecho v36. Reinicia y pulsa Power en el aviso."
+ui "Hecho v37. Reinicia y pulsa Power en el aviso."
 ui "Esperado: vibra 3 init, 1 montajes, 2 log, 4 nodo fb0, 5 open/mmap, 6 colores, 2 sistema, 3 Launcher y Eclair. Larga = error, mira stage.txt."
 ui "Log: /cache/android2rust/init.log y $BACKUP_DIR/android2rust-init.log"
 ui "Etapas: /cache/android2rust/stage.txt y $BACKUP_DIR/android2rust-stage.txt"

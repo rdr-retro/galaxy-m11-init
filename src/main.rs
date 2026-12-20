@@ -2537,6 +2537,12 @@ fn run_launcher(fb: &mut Framebuffer) {
             }
         }
     };
+    // Hilos Java reales (v37): Thread y AsyncTask en hilos del
+    // sistema con testigo, como en el PC. Sin esto doInBackground
+    // corría dentro del bucle de la interfaz (Market 2 bloqueaba
+    // todo 8 s al pulsar Continuar). La Vm ya no se mueve de aquí.
+    vm.enable_threads();
+    log("hilos Java reales activados: AsyncTask/Thread fuera del hilo de la interfaz");
     marker("06-launcher-arrancado");
     let mut pending_registered = 0usize;
     // Estado del dedo principal.
@@ -2595,7 +2601,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut last_pass = std::time::Instant::now();
     let mut power_down_at: Option<std::time::Instant> = None;
     log(&format!(
-        "loop v36: firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v37: hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -3230,7 +3236,17 @@ fn run_launcher(fb: &mut Framebuffer) {
                 "vuelta lenta: {loop_ms} ms (posible app/red bloqueando; timeouts acotados en v26)"
             ));
         }
-        touch.wait(timeout_ms);
+        // Tiempo libre del bucle para los hilos Java en curso
+        // (descarga, parseo de catálogos...): hasta 12 ms y luego
+        // poll; un toque espera como mucho una porción.
+        if timeout_ms > 0 && vm.worker_count() > 0 {
+            let start = std::time::Instant::now();
+            vm.run_workers(Duration::from_millis(timeout_ms.min(12) as u64));
+            let used = start.elapsed().as_millis() as i32;
+            touch.wait((timeout_ms - used).max(0));
+        } else {
+            touch.wait(timeout_ms);
+        }
     }
 }
 

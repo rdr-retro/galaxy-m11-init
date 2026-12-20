@@ -1262,3 +1262,16 @@ contesta «no hay» al instante; además baja el plazo del kernel a
 2 s. Cada petición queda en el log («firmware …»).
 `asteroid-ctl dmesg` y `asteroid-ctl cat RUTA` leen el log del
 kernel y `/proc`/`/sys` desde el PC para confirmarlo.
+
+## v37: multitarea real en el móvil (2026-12-20)
+
+Confirmado en la v36 con el puente: el táctil pedía
+`focaltech_ts_fw_QC-INX.bin`, el init contestó en 0 ms y el driver
+cargó su firmware interno en 0,2 s (antes, 60 s); toques desde el
+primer frame. Market 2 abre en 0,44 s. Pero al pulsar Continuar el
+sistema se quedaba 8 s parado hasta el ANR: el init del móvil nunca
+llamaba a `vm.enable_threads()` (los hilos reales llegaron en
+094cd19 y solo se activaron en `apk-run`), así que
+`doInBackground` corría dentro del bucle de la interfaz. Ahora
+Thread/AsyncTask van en hilos del sistema también en el M11, y el
+tiempo libre del bucle (hasta 12 ms por vuelta) es para ellos.
