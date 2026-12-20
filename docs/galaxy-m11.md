@@ -9,11 +9,11 @@ Paquetes publicados para SM-M115F (consultado 2026-12-18):
 - `M115FXXS5CWK3` — SM-M115F_SEA_12_Opensource.zip (Android 12, el último)
 - `M115FXXU2AUC1` — SM-M115F_CIS_QQ_Opensource.zip (Android 10)
 
-Kernel Linux 4.19 (plataforma SDM450/Snapdragon 450, Cortex-A53,
-Adreno 506, pantalla 720×1560), licencia GPL-2.0 como todo kernel
-Linux; Samsung lo publica por obligación GPL. No hace falta
-compilarlo: el zip TWRP no toca el kernel, solo el ramdisk del
-boot que ya lleva el teléfono. Compilarlo desde aquí sería
+El M11 con v38 devolvió Linux 4.9.227-26538754 en
+`/proc/sys/kernel/osrelease` (SDM450/Snapdragon 450, Cortex-A53,
+Adreno 506, pantalla 720×1560). La ROM reutiliza el kernel Samsung.
+El instalador modifica el boot y puede aplicar parches a su kernel.
+Compilar el kernel desde aquí sería
 posible (aarch64, defconfig de la plataforma msm8953/sdm450 del
 paquete) pero innecesario y arriesgado sin el boot.img stock para
 comparar. Drivers que usa este init: MDSS fbdev
@@ -1317,3 +1317,38 @@ tiempo libre del bucle (hasta 12 ms por vuelta) es para ellos.
   cambios seguidos sin errores; reabrir una app viva, 31-76 ms.
 - `AudioManager.getRingerMode` devolvía SILENT (0) por defecto; ahora
   NORMAL (2), como un teléfono recién encendido.
+
+## v40 · Iconos ICS e inventario de cámara (2026-12-20)
+
+**Estado real del M11 durante el diagnóstico**. El manifiesto de
+`/cache/android2rust` y la línea `loop v38` confirman v38. El ZIP de v39
+ya contenía las apps de ICS, aunque su instalador escribía v38 en el
+ramdisk y en el registro final. Ninguna prueba de v40 se ha hecho en
+TWRP ni en el teléfono.
+
+- V40 conserva el Launcher de Éclair. Instala los mismos APK de Android
+  4.0.2 de v39 como `browser.apk` y `camera.apk`. Usa los iconos xhdpi del
+  APK a densidad 2. En Ubuntu a 720×1560 se compararon los píxeles opacos
+  del cajón con los PNG originales. Coincidieron 5500/5500 del navegador y
+  5633/5633 de la cámara. Browser muestra la URL. WebView aún no dibuja el
+  contenido web y el hilo DataController registró `NoSuchElementException`.
+- Se unificó el nombre de versión del instalador. La copia del sistema
+  prepara los archivos en el mismo volumen antes de sustituirlos, lo que
+  requiere espacio libre para otra copia del paquete descomprimido.
+  Conserva `data`, `storage`, firmware y APK adicionales. Se comprobó esa
+  fase en carpetas temporales para instalación limpia, actualización desde
+  v38 y v39, reinstalación y carga incompleta. La fase de boot quedó fuera.
+- Por USB en v38, sysfs identificó `super` en `mmcblk0p72`, 8593408 sectores
+  de 512 bytes. Faltaba el nodo en /dev. El kernel expone device-mapper,
+  ext4, hwbinder, `msm-config` y `msm_sensor_init`. Estos datos no prueban
+  que se pueda capturar una imagen.
+- En v40, [el puente](asteroid-bridge.md) admite `asteroid-ctl --target usb mountsuper`.
+  La próxima prueba en hardware consiste en identificar la biblioteca de
+  cámara, el proveedor y sus ABI. Después quedará integrar el servicio con
+  la VM y verificar la vista previa y la captura. `Camera.open()` aún falla.
+
+La [lista de /e/OS](https://community.e.foundation/t/device-support-project-treble/19645/)
+apunta a ARM con Binder de 64 bits. Una [variante comunitaria de vendor](https://github.com/ifoodplayer/android_device_samsung_m11q/releases)
+mezcla firmware del M115F y del A207F. No se incluyeron sus binarios.
+La referencia para conectar la app al controlador es la
+[arquitectura de cámara de AOSP](https://source.android.com/docs/core/camera).

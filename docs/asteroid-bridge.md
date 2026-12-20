@@ -76,11 +76,33 @@ asteroid-ctl tree                    árbol de vistas de la ventana
 asteroid-ctl threads                 hilos Java de la VM
 asteroid-ctl ping                    latencia del puente
 asteroid-ctl sample [ms]             qué ejecuta el hilo de la interfaz (funciona aunque esté colgado)
+asteroid-ctl --target usb mountsuper  inventario de cámara del M11 con init v40
 asteroid-ctl reboot [normal|recovery|off]   reiniciar el móvil (recovery = TWRP)
 ```
 
 `--target usb|local|/dev/ttyACMx|/ruta.sock` elige destino; por
 defecto, primero el móvil y si no hay, la sesión de escritorio.
+
+### Inspección de cámara del Galaxy M11
+
+En v40, `mountsuper` solo se ejecuta por petición expresa. No acepta
+rutas ni opciones. Se atiende en el hilo del puente. El escritorio lo
+rechaza. En Ubuntu se puede guardar la respuesta con
+`target/release/asteroid-ctl --target usb mountsuper > camara-m11.txt 2>&1`.
+Si el comando falla, el informe puede contener resultados parciales.
+
+El init busca `PARTNAME=super` en sysfs, abre el dispositivo en lectura
+y valida la geometría, las sumas SHA-256, las tablas y los tramos del
+[formato LP de Android](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h).
+Admite la ranura 0 y su copia de reserva, un solo dispositivo y tramos
+lineales sin sufijos A/B. No admite snapshots. Crea un
+[mapa lineal](https://docs.kernel.org/admin-guide/device-mapper/linear.html)
+de solo lectura por partición y comprueba `BLKROGET`. Recorre vendor,
+odm, system y product de una en una con ext4 `ro,noload,nodev,nosuid,noexec`.
+El montaje se hace en el ramdisk y se retira tras leer los nombres y la
+clase ELF de los candidatos. No se ejecutan ni se copian esos binarios.
+El informe está limitado a 512 entradas por partición. Una lista vacía
+solo indica que no hubo coincidencias en las rutas revisadas.
 
 ## Ejemplo de sesión de pruebas
 

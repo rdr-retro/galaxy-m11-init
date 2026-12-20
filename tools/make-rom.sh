@@ -28,14 +28,25 @@ done
 mkdir -p "$work/META-INF/com/google/android" "$work/system/apps" "$work/system/data" "$work/system/storage"
 cp "$here/twrp/META-INF/com/google/android/update-binary" "$here/twrp/META-INF/com/google/android/updater-script" \
    "$work/META-INF/com/google/android/"
-sh -n "$work/META-INF/com/google/android/update-binary"
+installer="$work/META-INF/com/google/android/update-binary"
+# Un solo identificador para el aviso de TWRP, el ramdisk y los registros.
+build=${version##*-}
+[[ "$build" =~ ^[a-zA-Z0-9._]+$ ]] || { echo "versión no válida: $version" >&2; exit 1; }
+sed -i "s/^BUILD=.*/BUILD=$build/" "$installer"
+sh -n "$installer"
 cp "$bootpatch" "$work/bootpatch"
 cp "$init" "$work/system/android2rust-init"
 cp "$here/restore-boot.sh" "$work/system/restore-boot.sh"
 cp "$launcher" "$work/system/apps/launcher.apk"
 cp "$market" "$work/system/apps/market2.apk"
 for apk in "$@"; do
-    cp "$apk" "$work/system/apps/$(basename "$apk" | tr 'A-Z' 'a-z')"
+    name=$(basename "$apk" | tr 'A-Z' 'a-z')
+    case "$name" in
+        browser-4.0.2.apk) name=browser.apk ;;
+        camera-4.0.2.apk) name=camera.apk ;;
+    esac
+    [ ! -e "$work/system/apps/$name" ] || { echo "APK duplicado: $name" >&2; exit 1; }
+    cp "$apk" "$work/system/apps/$name"
 done
 chmod 755 "$work/bootpatch" "$work/system/android2rust-init" "$work/system/restore-boot.sh" \
           "$work/META-INF/com/google/android/update-binary"

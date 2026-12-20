@@ -112,7 +112,8 @@ fail() { ui "ERROR: $1"; exit 1; }
 # la interfaz): Market 2 ya no congela el sistema al pulsar Continuar.
 # v38: pantalla de bloqueo real de Android 2.2 (pestañas desbloquear
 # y sonido), multitarea al reabrir apps, modo de timbre normal.
-ui "android2-rust para Galaxy M11 SM-M115F (v39, SIN wipe cache)"
+BUILD=v40
+ui "ASTEROID para Galaxy M11 SM-M115F ($BUILD, SIN wipe cache)"
 BOOT=/dev/block/by-name/boot
 [ -e "$BOOT" ] || BOOT=/dev/block/bootdevice/by-name/boot
 [ -e "$BOOT" ] || fail "no encuentro la partición boot"
@@ -158,7 +159,9 @@ BACKUP_SIZE=$(stat -c %s $BACKUP)
 ui "Copia verificada: $BACKUP_SIZE bytes en $BACKUP_DIR"
 
 # --- 2) Sistema a /cache/android2rust o, si no monta, a la SD ---
-cd /tmp/a2r && unzip -o "$ZIP" 'system/*' >/dev/null || fail "zip ilegible"
+# No mezclar APK de una instalación anterior en la misma sesión de TWRP.
+mkdir /tmp/a2r/install-$$ && cd /tmp/a2r/install-$$ && unzip -o "$ZIP" 'system/*' >/dev/null || fail "zip ilegible"
+PAYLOAD=$PWD/system
 SYSROOT=""
 mkdir -p /cache
 if grep -q " /cache " /proc/mounts; then
@@ -192,7 +195,7 @@ if [ -z "$SYSROOT" ]; then
   SYSROOT=$BACKUP_DIR/android2rust
 fi
 ui "Instalando sistema en $SYSROOT"
-# Apartar los logs del intento anterior antes de borrar: son la
+# Apartar los logs del intento anterior: son la
 # pista de por qué dio pantalla negra. Con fecha, sin pisar los
 # de intentos previos.
 for oldlog in "$SYSROOT/init.log" "$SYSROOT/stage.txt" "$BACKUP_DIR/android2rust-init.log" "$BACKUP_DIR/android2rust-stage.txt"; do
@@ -201,9 +204,30 @@ for oldlog in "$SYSROOT/init.log" "$SYSROOT/stage.txt" "$BACKUP_DIR/android2rust
       ui "log anterior guardado: android2rust-anterior-$STAMP-$(basename "$oldlog")"
   fi
 done
-rm -rf "$SYSROOT"
-mkdir -p "$SYSROOT" || fail "no pude crear $SYSROOT"
-cp -r /tmp/a2r/system/* "$SYSROOT"/ || fail "copia del sistema falló"
+# Copiar primero a un directorio nuevo en el mismo volumen. Si no
+# cabe, conservar el sistema instalado. No reemplazar data ni storage.
+for req in apps/launcher.apk apps/market2.apk android2rust-init manifest.json; do
+  [ -s "$PAYLOAD/$req" ] || fail "falta $req en el zip"
+done
+for dest in "$SYSROOT" "$SYSROOT/apps" "$SYSROOT/data" "$SYSROOT/storage"; do
+  [ ! -L "$dest" ] || fail "destino no válido: $dest"
+  mkdir -p "$dest" || fail "no pude crear $dest"
+done
+STAGE=$SYSROOT/.install-$$
+mkdir "$STAGE" || fail "no pude preparar la actualización"
+cp -r "$PAYLOAD/apps" "$PAYLOAD/android2rust-init" "$PAYLOAD/restore-boot.sh" "$PAYLOAD/manifest.json" "$STAGE/" || {
+  rm -rf "$STAGE"
+  fail "no cabe la actualización o falló la copia, boot NO tocado"
+}
+for file in "$STAGE"/apps/*.apk; do
+  mv -f "$file" "$SYSROOT/apps/" || fail "falló la actualización de $(basename "$file")"
+done
+# v39 incluyó el número en el nombre del archivo. Quitar solo esos alias.
+for app in browser camera; do
+  [ ! -s "$PAYLOAD/apps/$app.apk" ] || rm -f "$SYSROOT/apps/$app-4.0.2.apk" || fail "APK duplicado de $app"
+done
+mv -f "$STAGE/android2rust-init" "$STAGE/restore-boot.sh" "$STAGE/manifest.json" "$SYSROOT/" || fail "falló la actualización del init"
+rmdir "$STAGE/apps" "$STAGE"
 chmod 755 "$SYSROOT/android2rust-init" 2>/dev/null
 for req in apps/launcher.apk apps/market2.apk android2rust-init manifest.json; do
   [ -e "$SYSROOT/$req" ] || fail "sistema incompleto: falta $req en $SYSROOT, boot NO tocado"
@@ -213,11 +237,11 @@ INIT_MAGIC=$(od -An -tx1 -N4 "$SYSROOT/android2rust-init" | tr -d ' ')
 [ "$INIT_MAGIC" = "7f454c46" ] || fail "android2rust-init no es ELF (magic $INIT_MAGIC), boot NO tocado"
 INIT_SIZE=$(stat -c %s "$SYSROOT/android2rust-init")
 ui "init ELF aarch64 estático: $INIT_SIZE bytes"
-echo "v38 instalado $STAMP en $SYSROOT init=$INIT_SIZE" > "$SYSROOT/install-v38.txt"
+echo "$BUILD instalado $STAMP en $SYSROOT init=$INIT_SIZE" > "$SYSROOT/install-$BUILD.txt"
 sync
 
 # --- 3) Parche boot v8: kernel + ramdisk (bootpatch) ---
-ui "Parcheando boot v38 (skip_initramfs, Samsung, ramdisk)"
+ui "Parcheando boot $BUILD (skip_initramfs, Samsung, ramdisk)"
 cd /tmp/a2r && unzip -o "$ZIP" 'bootpatch' >/dev/null
 # BusyBox unzip puede devolver 0 aunque el patrón no exista (v19):
 # verificar de verdad que bootpatch salió del zip y es ejecutable.
@@ -232,7 +256,7 @@ MAGIC=$(dd if=/tmp/a2r/boot.img bs=8 count=1 2>/dev/null)
 [ "$MAGIC" = "ANDROID!" ] || fail "boot.img sin cabecera ANDROID! ($MAGIC), aborto sin escribir"
 # Diagnóstico a la SD: si v8 tampoco arranca, este archivo dice
 # cmdline, formatos y si skip_initramfs estaba en kernel/dtb.
-DIAG=$BACKUP_DIR/android2rust-diag-v38.txt
+DIAG=$BACKUP_DIR/android2rust-diag-$BUILD.txt
 {
   echo "=== boot actual $STAMP ==="
   /tmp/a2r/bootpatch diag /tmp/a2r/boot.img
@@ -297,7 +321,7 @@ cd /tmp/a2r/rd
 rm -f init
 cp "$SYSROOT/android2rust-init" init || fail "no pude copiar el init al ramdisk, boot NO tocado"
 chmod 755 init
-echo v38 > android2rust-version
+echo "$BUILD" > android2rust-version
 # Puntos de montaje y nodos mínimos, por si el ramdisk stock no
 # los trae o es desde cero.
 mkdir -p proc sys dev cache external_sd android2rust tmp sdcard dev/pts
@@ -307,7 +331,7 @@ mknod dev/kmsg c 1 11 2>/dev/null; chmod 620 dev/kmsg 2>/dev/null
 find . | cpio -o -H newc 2>/dev/null | gzip -9 > /tmp/a2r/ramdisk-new.gz
 RD_LIST=$(gzip -dc /tmp/a2r/ramdisk-new.gz 2>/dev/null | cpio -t 2>/dev/null)
 echo "$RD_LIST" | grep -qx 'init' || echo "$RD_LIST" | grep -qx './init' || fail "ramdisk nuevo sin init en raíz, boot NO tocado"
-ui "ramdisk v38 ($BASE) verificado: $(stat -c %s /tmp/a2r/ramdisk-new.gz) bytes"
+ui "ramdisk $BUILD ($BASE) verificado: $(stat -c %s /tmp/a2r/ramdisk-new.gz) bytes"
 
 # Kernel comprimido: si es gzip y skip_initramfs no se ve en
 # crudo, descomprimir, parchear y recomprimir. Si la
@@ -387,15 +411,15 @@ else
   fail "verificación del boot falló de verdad; boot restaurado desde $BACKUP"
 fi
 {
-  echo "android2-rust v38 instalado $STAMP"
+  echo "ASTEROID $BUILD instalado $STAMP"
   echo "sistema en $SYSROOT"
   echo "boot nuevo $NEW_BOOT_SIZE bytes verificado $VERIFIED"
   echo "sha256 $HASH_NEW"
   echo "copia previa $BACKUP"
-} > "$BACKUP_DIR/android2rust-install-v38.log" 2>/dev/null
-cp "$BACKUP_DIR/android2rust-install-v38.log" "$SYSROOT/install-v38.log" 2>/dev/null
+} > "$BACKUP_DIR/android2rust-install-$BUILD.log" 2>/dev/null
+cp "$BACKUP_DIR/android2rust-install-$BUILD.log" "$SYSROOT/install-$BUILD.log" 2>/dev/null
 sync
-ui "Hecho v38. Reinicia y pulsa Power en el aviso."
+ui "Hecho $BUILD. Reinicia y pulsa Power en el aviso."
 ui "Esperado: vibra 3 init, 1 montajes, 2 log, 4 nodo fb0, 5 open/mmap, 6 colores, 2 sistema, 3 Launcher y Eclair. Larga = error, mira stage.txt."
 ui "Log: /cache/android2rust/init.log y $BACKUP_DIR/android2rust-init.log"
 ui "Etapas: /cache/android2rust/stage.txt y $BACKUP_DIR/android2rust-stage.txt"
