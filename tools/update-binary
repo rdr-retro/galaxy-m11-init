@@ -112,7 +112,7 @@ fail() { ui "ERROR: $1"; exit 1; }
 # la interfaz): Market 2 ya no congela el sistema al pulsar Continuar.
 # v38: pantalla de bloqueo real de Android 2.2 (pestañas desbloquear
 # y sonido), multitarea al reabrir apps, modo de timbre normal.
-ui "android2-rust para Galaxy M11 SM-M115F (v38, SIN wipe cache)"
+ui "android2-rust para Galaxy M11 SM-M115F (v39, SIN wipe cache)"
 BOOT=/dev/block/by-name/boot
 [ -e "$BOOT" ] || BOOT=/dev/block/bootdevice/by-name/boot
 [ -e "$BOOT" ] || fail "no encuentro la partición boot"

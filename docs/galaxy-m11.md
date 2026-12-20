@@ -1276,6 +1276,28 @@ llamaba a `vm.enable_threads()` (los hilos reales llegaron en
 Thread/AsyncTask van en hilos del sistema también en el M11, y el
 tiempo libre del bucle (hasta 12 ms por vuelta) es para ellos.
 
+## v39: Navegador y Cámara de Android 4.0 (AOSP) (2026-12-20)
+
+- Se instalan el **Navegador** y la **Cámara** de Android 4.0.2 (AOSP,
+  Apache 2.0) en lugar de los de Android 2.0 (mismo paquete). Las APK de la
+  imagen del SDK vienen odexadas; se desodexaron con baksmali/smali contra
+  el framework de ICS.
+- Framework nuevo o completado para que arranquen: `ListPopupWindow`,
+  `android.widget.Filter`, `android.webkit.URLUtil`, `WebSettings`
+  completo (los `setX` se guardan y `getX` los devuelven), métodos extra
+  de `WebView`, `AbsoluteLayout.LayoutParams`, `R$styleable` interno,
+  `Handler.removeMessages(what, obj)`/`hasMessages` precisos, listeners de
+  `Animator` (reciben inicio y fin), `StringBuffer.replace`.
+- Expresiones regulares: el motor de la VM ahora tiene **grupos de captura**
+  (`Matcher.group(n)`, `start(n)`, `end(n)`, `groupCount()`), con la misma
+  prioridad que Java (cuantificadores perezosos incluidos).
+- **Cámara**: en el M11 la app muestra el diálogo real de Android "Cannot
+  connect to camera". El sensor (Qualcomm `msm_camera`) solo funciona con el
+  demonio y las librerías propietarias del fabricante que van en la partición
+  `super`; sin ellas el kernel no sondea los sensores. No hay cámara falsa.
+- **Navegador**: abre con su barra de URL; el M11 aún no tiene Wi-Fi ni TLS
+  en este sistema, así que no carga páginas todavía.
+
 ## v38: pantalla de bloqueo de Android 2.2 y multitarea (2026-12-20)
 
 - Pantalla de bloqueo real de Froyo como componente de la VM
