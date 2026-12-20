@@ -1021,3 +1021,201 @@ navegación 48dp -> 64dp (128px) con botones atrás/inicio/
 recientes escalados en proporción. El contenido se ajusta
 entre ambas barras, sin tapar. Capturas
 galaxy-m11-v26-barras-antes/despues-720x1560.png.
+
+## v27 rendimiento Launcher (2026-12-20)
+
+Raúl autorizó descargar/compilar la nueva versión de GitHub
+para crear la ROM M11 y testearla. Commits Codex 713f0cb
+(GL10 EGL/OpenGL solo Ubuntu x86_64 gnu, cfg fuera del M11)
+y bdb8751 (menos coste de dibujo/memoria Launcher, ventana
+60 Hz), aplicados conservando binarios locales.
+
+Medido host ruta M11 (sin SQLite, TLS, 720x1560 densidad 2,
+16 apps): frame Launcher 47,21 ms (antes 470 ms), RAM
+236 MB (antes 276 MB), reposo 0,181 ms/vuelta sin dibujar.
+Capturas galaxy-m11-v27-inicio/cajon-720x1560.png, cajón
+limpio sin reloj. Init aarch64 musl estático 8295584 bytes
+sha256 b126f429... Zip v27 26 MB sha256 584d3e81...,
+unzip -t OK, bootpatch/Market 2/init verificados dentro.
+Sin probar en hardware: falta el toque de Raúl. Sin wipe cache.
+
+## v28 Launcher Android 2.0 Éclair (2026-12-20)
+
+Raúl: la v27 llevaba launcher de Android 2.3 y usábamos el
+de 2.0. Revisado: el APK de la v27 era Launcher2 versión
+2.2 (API 8, sha256 8d1ae3ac...), no 2.3, pero no era el
+Éclair 2.0 que usa Ubuntu por defecto. Corregido: v28 lleva
+Launcher.apk original de Android 2.0 Éclair del SDK oficial
+android-2.0_r01-linux (system.img YAFFS2, app/Launcher.apk,
+versión 2.0 API 5, sha256 265efe6c...819e, el mismo que
+documenta PORTING.md para Ubuntu). El init busca ahora
+apps/launcher.apk y lo registra como antes; favoritos sin
+SQLite siembran la página central de las 3 de Éclair.
+Verificado host ruta M11 (sin SQLite, TLS, 720x1560
+densidad 2, barra nav, 15 apps): escritorio con tirador
+Éclair y cajón abren sin excepciones. Capturas
+galaxy-m11-v28-inicio/cajon-720x1560.png. Init aarch64 musl
+estático sha256 b076eea6... Zip v28 27 MB sha256
+0081a64d..., unzip -t OK, launcher.apk/Market 2/bootpatch/
+init verificados dentro; el APK es binario y no sube por
+el conector, vive en el zip y en el corpus local. Sin
+probar en hardware: falta el toque de Raúl. Sin wipe cache.
+
+## v29 instalador: launcher.apk (2026-12-20)
+
+Raúl flasheó la v28 y TWRP dio «ERROR: sistema incompleto
+en /cache/android2rust, boot NO tocado». Causa: el
+update-binary seguía comprobando apps/launcher2.apk,
+renombrado a launcher.apk en la v28; el sistema sí se
+copió entero. Reproducido simulando TWRP (bwrap, /sdcard y
+/cache falsos, boot sintético v2): mismo error, exit 1.
+Arreglo en el instalador del repo (que además quedó
+actualizado de v26 a la línea v27/v28/v29): comprueba
+apps/launcher.apk, apps/market2.apk, android2rust-init y
+manifest.json, y el error nombra el archivo que falta.
+Zip v29 = v28 con solo update-binary y manifest 0.1.0-v29
+cambiados; mismo init (b076eea6...), launcher Éclair
+(265efe6c...819e) y bootpatch aarch64. Verificado
+simulando TWRP de principio a fin (bootpatch compilado
+x86_64 solo para la simulación, el del zip es aarch64):
+copia boot, sistema completo, ramdisk stock con /init
+sustituido y android2rust-version=v29, parche
+skip_initramfs->want_initramfs en kernel/dtb/cmdline,
+boot escrito y releído con sha256 coincidente, exit 0.
+Zip v29 27 MB sha256 0741d48e..., unzip -t OK. Captura
+galaxy-m11-v29-inicio-720x1560.png (mismo sistema Éclair
+de la v28; solo cambia el instalador). Sin probar en
+hardware: falta el toque de Raúl. Sin wipe cache.
+
+## v30 arrastre del cajón + bootanimation negra (2026-12-20)
+
+Raúl en el M11: no podía arrastrar el tirador del cajón de
+aplicaciones con el dedo (de toque sí subía) y la
+bootanimation tenía el fondo blanco, debe ser negro.
+Causa del arrastre: el init nunca llamaba a
+`vm.drag_drawer`, solo hacía `scroll_at`; el gesto del
+tirador caía en scroll y el cajón solo respondía al clic.
+Arreglo en el init: si el dedo empieza en el handle del
+SlidingDrawer y se mueve, el cajón sigue al dedo
+(`drag_drawer` en cada Move, también al volver cerca del
+origen) y al soltar se asienta abierto o cerrado según
+dónde quedó, sin clic ni inercia; power/cambio de dedo
+principal asientan el cajón antes de soltar el gesto.
+Bootanimation: fondo y composición alfa sobre negro, logo
+«asteroid» de Raúl sin recolorear (se ve oscuro con el
+brillo barriendo, como en la captura).
+
+Verificado host ruta M11 (sin SQLite, TLS, 720x1560
+densidad 2, barra nav, Launcher Éclair 2.0 real del zip
+v29 + 15 apps): arrastre 360,1395 -> 1000 sin soltar deja
+el cajón a mitad siguiendo el dedo
+(galaxy-m11-v30-arrastre-cajon-720x1560.png), soltar en
+500 abre el cajón entero
+(galaxy-m11-v30-cajon-abierto-720x1560.png) y arrastrar
+hacia abajo desde abierto lo cierra, sin excepciones.
+Captura bootanimation
+galaxy-m11-v30-bootanimation-720x1560.png (fotograma 31
+sobre negro, esquinas 0,0,0). Init aarch64 musl estático
+8297464 bytes sha256 aedfc352..., compilado con clang
+--target=aarch64-linux-musl para ring. Zip v30 27 MB
+sha256 f8881f89..., unzip -t OK, init dentro con el mismo
+sha256, launcher.apk/Market 2/bootpatch verificados en el
+listado, manifest 0.1.0-v30. Sin probar en hardware:
+falta el dedo de Raúl. Sin wipe cache.
+
+## v31: hilo principal no saturado (2026-12-20)
+
+Raúl: al iniciar se ve todo pero no puede interactuar hasta
+pasados 40 s; Market 2 / ES paralizan todo, hasta la
+animación de carga de la batería. Causas medidas en host ruta
+M11 (sin SQLite, TLS, 720x1560 densidad 2):
+
+- Arranque: se parseaban las 15 apps (DEX + recursos + iconos)
+  y se cargaban sus clases en el hilo principal antes del
+  primer frame interactivo. Host: Launcher solo 0,94 s,
+  con las 15 instaladas 7,5 s.
+- Market 2: su fondo es un shape degradado 96x96 (una fila de
+  color por fila) estirado a pantalla completa dos veces por
+  frame, muestreado por píxel: árbol 180 ms/frame en host.
+- ES: nunca reposaba (50/50 vueltas dibujando, 47 ms/vuelta
+  en host). Su RecyclerView re-añadía filas en cada onLayout
+  forzado global y re-pedía layout: bucle infinito.
+- Handler: todos los mensajes vencidos corrían dentro de un
+  render, sin presupuesto.
+
+Arreglos: arranque interactivo (Launcher primero, metadatos
+sin DEX para escritorio/cajón/favoritos, parseo completo en
+hilo de fondo y registro de un runtime por vuelta sin dedo
+encima); blit rápido para tiras/degradados de filas o
+columnas uniformes; onLayout forzado solo por vista que lo
+pidió, onMeasure solo si cambia el tamaño, y guard de
+convergencia para addView durante el propio onLayout;
+presupuesto de mensajes Handler de 6 ms por frame (mínimo
+uno, el resto a la siguiente vuelta).
+
+Medido después (host, misma ruta): Market árbol
+180 -> 1,8 ms/frame, arranque de la app 5,4 -> 1,3 s; ES
+reposo 47 -> 1,9 ms/vuelta (49/50 sin cambio). Secuencia
+cajón -> ES -> Home limpia. Sin probar en hardware todavía.
+
+## v32: commits de Claude (2026-12-20)
+
+Descargados de GitHub `apk-open` 094cd19 (4 commits sobre v31:
+apk-audit y clases Éclair, GC con reutilización, instalador de
+paquetes Android 2.0 y rasterizado por barrido, hilos Java
+reales Thread/AsyncTask) y aplicados conservando binarios
+locales. Host ruta M11 (sin SQLite, TLS, 720x1560 densidad 2):
+inicio y secuencia cajón -> ES -> Home sin excepciones,
+captura galaxy-m11-v32-inicio-720x1560.png. Init aarch64 musl
+estático 8449368 bytes sha256 00064a9a..., compilado con clang
+--target=aarch64-linux-musl para ring. Zip v32 27 MB sha256
+35c9c8b5..., unzip -t OK, init dentro con el mismo sha256,
+launcher.apk/Market 2/bootpatch verificados, manifest
+0.1.0-v32. Sin probar en hardware: falta el dedo de Raúl.
+Sin wipe cache.
+
+## v33: recursos gráficos de Claude (2026-12-20)
+
+Descargado de GitHub `apk-open` 01caa49 (14:53 CET, formas
+vectoriales, nine-patch compilados y drawables por código) y
+aplicado conservando binarios locales; código idéntico al
+remoto. Pasos completos documentados en
+`docs/galaxy-m11-v33-pasos.md`. Host ruta M11 (sin SQLite, TLS,
+720x1560 densidad 2): inicio y secuencia cajón -> ES -> Home
+sin excepciones, captura galaxy-m11-v33-inicio-720x1560.png.
+Init aarch64 musl estático 8489024 bytes sha256 52b3c9f7....
+Zip v33 27456770 bytes sha256 a5ae5a52..., unzip -t OK, init
+dentro con el mismo sha256, launcher.apk/Market 2/bootpatch
+verificados, manifest 0.1.0-v33. Suite de tests en release sin
+terminar de compilar, no dada por verde. Sin probar en
+hardware: falta el dedo de Raúl. Sin wipe cache.
+
+## v34: puente USB ASTEROID (2026-12-20)
+
+El init monta un gadget USB CDC-ACM (puerto serie «ASTEROID») al
+arrancar. Con el cable conectado a Ubuntu, `asteroid-ctl` detecta el
+móvil y lo maneja: capturas, toques por la misma cola que el dedo,
+teclas, texto, abrir apps midiendo sus tiempos de carga, tiempos de
+fotograma, memoria, CPU, log y errores. También contesta si el
+bucle principal se cuelga o el arranque falla. Detalle y órdenes
+en `docs/asteroid-bridge.md`; regla udev en
+`tools/galaxy-m11/99-asteroid-bridge.rules`. Se apaga creando
+`/cache/android2rust/puente-off`.
+
+Además van en v34 el botón Menú clásico (KEYCODE_MENU) y los
+recientes con Inicio mantenido.
+
+Sin probar en hardware: si el kernel no ofrece la función ACM,
+`init.log` dice «puente usb no disponible» con la lista de UDC y el
+sistema sigue sin puente. Compilar el init como en v33
+(`RUSTFLAGS="-C linker=rust-lld" cargo build --release -p galaxy-m11-init --target aarch64-unknown-linux-musl`).
+
+### Empaquetado v34
+
+`tools/galaxy-m11/make-rom.sh VERSIÓN INIT BOOTPATCH SALIDA.zip launcher.apk market2.apk [apks…]`
+monta el zip con la estructura de siempre y `manifest.json` con sha256.
+El init ya compila sin los PNG de la bootanimation (`build.rs`: si no
+están los 60, arranca en negro hasta el escritorio). La HTTPS (`tls`,
+por defecto) necesita compilador C para aarch64 por `ring`; sin él,
+`--no-default-features` compila el init solo con Rust, pero sin HTTPS
+(Market 2 no descarga).

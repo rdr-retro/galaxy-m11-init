@@ -11,6 +11,19 @@ path = "src/main.rs"
 
 [dependencies]
 android2-apk = { path = "../apk", default-features = false }
+# tls (v23): HTTPS real en el móvil (rustls + raíces Mozilla),
+# para que Market 2 cargue catálogo e iconos en red directa.
 android2-vm = { path = "../vm", default-features = false }
+# Puente ASTEROID: el móvil se ve por USB como puerto serie y
+# asteroid-ctl (Ubuntu) lo maneja: capturas, toques, tiempos de
+# carga, logs, memoria.
+asteroid-bridge = { path = "../bridge", features = ["vm"] }
 ab_glyph = "0.2"
 libc = "0.2"
+
+[features]
+# HTTPS (rustls + ring): necesita compilador C para aarch64 al
+# compilar ring. Sin ella (--no-default-features) el init compila
+# solo con Rust, pero Market 2 no puede descargar por HTTPS.
+default = ["tls"]
+tls = ["android2-vm/tls"]

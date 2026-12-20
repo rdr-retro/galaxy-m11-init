@@ -26,8 +26,21 @@ Launcher original de Android 2.2 Froyo pintado en el teléfono.
   algo falla.
 
 El código completo es `src/main.rs` en esta carpeta. Depende de
-los crates `android2-apk` y `android2-vm` de este mismo repo
-(`../apk`, `../vm`), así que se compila dentro del workspace.
+los crates `android2-apk`, `android2-vm` y `asteroid-bridge` de
+android2-rust (`../apk`, `../vm`, `../bridge`), así que se compila
+dentro de ese workspace (`crates/galaxy-m11-init`).
+
+## v34
+
+- **Puente USB ASTEROID**: el móvil aparece en Ubuntu como puerto
+  serie «ASTEROID» y `asteroid-ctl` lo maneja (capturas, toques,
+  teclas, abrir apps midiendo tiempos de carga, fotogramas, memoria,
+  log y errores). Ver `docs/asteroid-bridge.md` y la regla udev
+  `tools/99-asteroid-bridge.rules`.
+- Botón Menú clásico (KEYCODE_MENU) y recientes con Inicio mantenido.
+- La bootanimation se embebe solo si están los 60 PNG en
+  `assets/bootanimation/` (`build.rs`); si no, arranque en negro.
+- `tools/make-rom.sh` empaqueta el zip TWRP con `manifest.json`.
 
 ## Compilar
 

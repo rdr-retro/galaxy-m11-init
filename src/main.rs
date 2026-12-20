@@ -215,7 +215,42 @@ fn flush_early_log() {
     }
 }
 
+/// Últimas líneas del log del init en memoria, para el puente USB
+/// (`asteroid-ctl log`): el número de secuencia permite devolver
+/// a cada orden solo lo que su acción registró.
+static RING: Mutex<(u64, std::collections::VecDeque<String>)> =
+    Mutex::new((0, std::collections::VecDeque::new()));
+
+fn ring_push(msg: &str) {
+    if let Ok(mut ring) = RING.lock() {
+        ring.0 += 1;
+        if ring.1.len() >= 2000 {
+            ring.1.pop_front();
+        }
+        ring.1.push_back(msg.to_string());
+    }
+}
+
+fn ring_seq() -> u64 {
+    RING.lock().map(|r| r.0).unwrap_or(0)
+}
+
+/// Líneas registradas después de `seq` (como mucho las que quedan).
+fn ring_since(seq: u64) -> Vec<String> {
+    let Ok(ring) = RING.lock() else { return Vec::new() };
+    let newer = ring.0.saturating_sub(seq) as usize;
+    let skip = ring.1.len().saturating_sub(newer);
+    ring.1.iter().skip(skip).cloned().collect()
+}
+
+fn ring_tail(n: usize) -> Vec<String> {
+    let Ok(ring) = RING.lock() else { return Vec::new() };
+    let skip = ring.1.len().saturating_sub(n);
+    ring.1.iter().skip(skip).cloned().collect()
+}
+
 fn log(msg: &str) {
+    ring_push(msg);
     let line = format!("[android2rust-init] {msg}\n");
     let _ = std::io::stdout().write_all(line.as_bytes());
     if let Ok(mut f) = OpenOptions::new()
@@ -239,6 +274,7 @@ fn log(msg: &str) {
 /// Log del bucle principal (clics, scroll): solo stdout/kmsg,
 /// cero disco. Antes cada clic hacía fsync a flash y se notaba.
 fn log_fast(msg: &str) {
+    ring_push(msg);
     let line = format!("[android2rust-init] {msg}\n");
     let _ = std::io::stdout().write_all(line.as_bytes());
     if let Ok(mut f) = OpenOptions::new()
@@ -253,6 +289,7 @@ fn log_fast(msg: &str) {
 /// Log de error: persistente con fsync, que quede aunque el
 /// siguiente paso se cuelgue.
 fn log_sync(msg: &str) {
+    ring_push(msg);
     let line = format!("[android2rust-init] {msg}\n");
     let _ = std::io::stdout().write_all(line.as_bytes());
     if let Ok(mut f) = OpenOptions::new()
@@ -2152,68 +2189,8 @@ impl BootAnimation {
 /// 1867x305 quedan en su zip). Fondo negro (v30, pedido por
 /// Raúl): el logo oscuro con transparencia se compone sobre
 /// negro tal cual, sin recolorearlo.
-const BOOT_FRAMES: [&[u8]; 60] = [
-    include_bytes!("../assets/bootanimation/0001.png"),
-    include_bytes!("../assets/bootanimation/0002.png"),
-    include_bytes!("../assets/bootanimation/0003.png"),
-    include_bytes!("../assets/bootanimation/0004.png"),
-    include_bytes!("../assets/bootanimation/0005.png"),
-    include_bytes!("../assets/bootanimation/0006.png"),
-    include_bytes!("../assets/bootanimation/0007.png"),
-    include_bytes!("../assets/bootanimation/0008.png"),
-    include_bytes!("../assets/bootanimation/0009.png"),
-    include_bytes!("../assets/bootanimation/0010.png"),
-    include_bytes!("../assets/bootanimation/0011.png"),
-    include_bytes!("../assets/bootanimation/0012.png"),
-    include_bytes!("../assets/bootanimation/0013.png"),
-    include_bytes!("../assets/bootanimation/0014.png"),
-    include_bytes!("../assets/bootanimation/0015.png"),
-    include_bytes!("../assets/bootanimation/0016.png"),
-    include_bytes!("../assets/bootanimation/0017.png"),
-    include_bytes!("../assets/bootanimation/0018.png"),
-    include_bytes!("../assets/bootanimation/0019.png"),
-    include_bytes!("../assets/bootanimation/0020.png"),
-    include_bytes!("../assets/bootanimation/0021.png"),
-    include_bytes!("../assets/bootanimation/0022.png"),
-    include_bytes!("../assets/bootanimation/0023.png"),
-    include_bytes!("../assets/bootanimation/0024.png"),
-    include_bytes!("../assets/bootanimation/0025.png"),
-    include_bytes!("../assets/bootanimation/0026.png"),
-    include_bytes!("../assets/bootanimation/0027.png"),
-    include_bytes!("../assets/bootanimation/0028.png"),
-    include_bytes!("../assets/bootanimation/0029.png"),
-    include_bytes!("../assets/bootanimation/0030.png"),
-    include_bytes!("../assets/bootanimation/0031.png"),
-    include_bytes!("../assets/bootanimation/0032.png"),
-    include_bytes!("../assets/bootanimation/0033.png"),
-    include_bytes!("../assets/bootanimation/0034.png"),
-    include_bytes!("../assets/bootanimation/0035.png"),
-    include_bytes!("../assets/bootanimation/0036.png"),
-    include_bytes!("../assets/bootanimation/0037.png"),
-    include_bytes!("../assets/bootanimation/0038.png"),
-    include_bytes!("../assets/bootanimation/0039.png"),
-    include_bytes!("../assets/bootanimation/0040.png"),
-    include_bytes!("../assets/bootanimation/0041.png"),
-    include_bytes!("../assets/bootanimation/0042.png"),
-    include_bytes!("../assets/bootanimation/0043.png"),
-    include_bytes!("../assets/bootanimation/0044.png"),
-    include_bytes!("../assets/bootanimation/0045.png"),
-    include_bytes!("../assets/bootanimation/0046.png"),
-    include_bytes!("../assets/bootanimation/0047.png"),
-    include_bytes!("../assets/bootanimation/0048.png"),
-    include_bytes!("../assets/bootanimation/0049.png"),
-    include_bytes!("../assets/bootanimation/0050.png"),
-    include_bytes!("../assets/bootanimation/0051.png"),
-    include_bytes!("../assets/bootanimation/0052.png"),
-    include_bytes!("../assets/bootanimation/0053.png"),
-    include_bytes!("../assets/bootanimation/0054.png"),
-    include_bytes!("../assets/bootanimation/0055.png"),
-    include_bytes!("../assets/bootanimation/0056.png"),
-    include_bytes!("../assets/bootanimation/0057.png"),
-    include_bytes!("../assets/bootanimation/0058.png"),
-    include_bytes!("../assets/bootanimation/0059.png"),
-    include_bytes!("../assets/bootanimation/0060.png"),
-];
+/// Vacío si el build no encontró los PNG (ver build.rs).
+const BOOT_FRAMES: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/boot_frames.rs"));
 
 fn boot_animation_loop(
     width: usize,
@@ -2222,6 +2199,14 @@ fn boot_animation_loop(
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     // Decodificar una vez: 60 fotogramas 648x106 en memoria.
+    if BOOT_FRAMES.is_empty() {
+        // Compilado sin los PNG de la bootanimation: negro hasta
+        // que el escritorio esté listo.
+        let mut fb = Framebuffer::open()?;
+        fb.blit(&vec![0xff00_0000u32; width * height]);
+        log("bootanimation: init compilado sin los PNG, pantalla negra hasta el escritorio");
+        return Ok(());
+    }
     let mut frames = Vec::with_capacity(BOOT_FRAMES.len());
     for bytes in BOOT_FRAMES {
         frames.push(android2_vm::png::decode_png(bytes)?);
@@ -2267,6 +2252,65 @@ fn boot_animation_loop(
     Ok(())
 }
 
+/// Puente ASTEROID por USB (v34): el móvil aparece en Ubuntu como
+/// puerto serie "ASTEROID" y `asteroid-ctl` lo detecta y lo maneja.
+/// Se desactiva creando `/cache/android2rust/puente-off`.
+fn start_bridge() -> Option<asteroid_bridge::Bridge> {
+    for off in ["/cache/android2rust/puente-off", "/android2rust/puente-off"] {
+        if Path::new(off).exists() {
+            log(&format!("puente usb desactivado por {off}"));
+            return None;
+        }
+    }
+    let serial = std::fs::read_to_string("/proc/cmdline")
+        .ok()
+        .and_then(|c| {
+            c.split_whitespace()
+                .find_map(|kv| kv.strip_prefix("androidboot.serialno=").map(str::to_string))
+        })
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| "asteroid-m11".to_string());
+    log(&format!("puente usb: preparando gadget ACM (serie {serial})"));
+    Some(asteroid_bridge::Bridge::usb_device(
+        serial,
+        std::sync::Arc::new(|m: &str| log(m)),
+    ))
+}
+
+/// Log del init + del framework para `asteroid-ctl log/errors`.
+fn bridge_log(vm: Option<&android2_vm::Vm>, n: usize, errors_only: bool) -> String {
+    let keep = |l: &String| !errors_only || asteroid_bridge::vmq::is_error_line(l);
+    let init: Vec<String> = ring_tail(2000).into_iter().filter(|l| keep(l)).collect();
+    let mut out = String::from("== init ==\n");
+    out += &init[init.len().saturating_sub(n)..].join("\n");
+    if let Some(vm) = vm {
+        let fw: Vec<&String> = vm.framework_log().iter().filter(|l| keep(l)).collect();
+        out += "\n== framework ==\n";
+        out += &fw[fw.len().saturating_sub(n)..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n");
+    }
+    out
+}
+
+/// Arranque fallido: el puente sigue contestando (log, errores,
+/// captura de la página de error) para diagnosticar desde el PC.
+fn serve_boot_error(bridge: &asteroid_bridge::Bridge, error: &str, px: &[u32], width: usize, height: usize) {
+    use asteroid_bridge::{Request, Response};
+    while let Some(inc) = bridge.try_recv() {
+        let response = match &inc.request {
+            Request::Hello => Response::text(format!(
+                "sistema: ASTEROID android2-rust\ndispositivo: galaxy-m11\npantalla: {width}x{height}\nestado: ARRANQUE FALLIDO: {error}\n{}",
+                asteroid_bridge::sys::proc_report()
+            )),
+            Request::Screenshot => Response::png(width, height, px.to_vec()),
+            Request::Log(n) => Response::text(bridge_log(None, *n, false)),
+            Request::Errors(n) => Response::text(bridge_log(None, *n, true)),
+            Request::Perf => Response::text(asteroid_bridge::sys::proc_report()),
+            _ => Response::Err(format!("sin VM: el arranque falló: {error}")),
+        };
+        inc.reply(response);
+    }
+}
+
 fn run_launcher(fb: &mut Framebuffer) {
     // Watchdog con latido real (v26): el hilo solo alimenta el
     // watchdog si el bucle principal ha iterado hace <15 s. Antes
@@ -2289,6 +2333,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     }
     marker("04-cargando-launcher");
     let mut touch = Touch::open();
+    let bridge = start_bridge();
     // Bootanimation Froyo mientras boot() termina de arrancar;
     // se para y se espera (join) antes de pintar escritorio o
     // error, sin alargar el arranque.
@@ -2303,10 +2348,17 @@ fn run_launcher(fb: &mut Framebuffer) {
             diagnostics();
             let px = error_framebuffer(&e, fb.width, fb.height);
             fb.blit(&px);
+            let mut wake_at = std::time::Instant::now();
             loop {
                 reap_zombies();
-                std::thread::sleep(Duration::from_secs(5));
-                wake_display();
+                if let Some(bridge) = bridge.as_ref() {
+                    serve_boot_error(bridge, &e, &px, fb.width, fb.height);
+                }
+                std::thread::sleep(Duration::from_millis(200));
+                if wake_at.elapsed() >= Duration::from_secs(5) {
+                    wake_at = std::time::Instant::now();
+                    wake_display();
+                }
             }
         }
     };
@@ -2314,6 +2366,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut pending_registered = 0usize;
     // Estado del dedo principal.
     let mut press: Option<(f32, f32)> = None; // origen
+    let mut nav_held = false; // dedo sobre la barra de navegación
     let mut last: (f32, f32) = (0.0, 0.0);
     let mut scrolling = false;
     // Arrastre del tirador SlidingDrawer (v30): en el M11 el
@@ -2353,8 +2406,20 @@ fn run_launcher(fb: &mut Framebuffer) {
     // y refresco cada 2 s en el bucle.
     let mut battery_state: Option<Option<(u8, bool)>> = None;
     let mut battery_next = std::time::Instant::now();
+    // Puente ASTEROID: los toques de asteroid-ctl entran en la cola
+    // con su hora y pasan por el mismo camino que un dedo real
+    // (barra, cajón, scroll, bloqueo). La respuesta espera a que se
+    // haya dibujado un frame después de la acción.
+    enum BridgeWait {
+        Input,
+        Launch(String, String),
+    }
+    let mut injected: std::collections::VecDeque<(std::time::Instant, TouchEvent)> =
+        std::collections::VecDeque::new();
+    let mut waiting: Vec<(asteroid_bridge::Incoming, std::time::Instant, u64, BridgeWait)> = Vec::new();
+    let mut last_pass = std::time::Instant::now();
     log(&format!(
-        "loop v32: arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v34: puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2391,7 +2456,170 @@ fn run_launcher(fb: &mut Framebuffer) {
                 vm.set_status_bar_state(state);
             }
         }
-        for ev in touch.poll(fb.width, fb.height) {
+        // Respuestas pendientes del puente cuya acción ya se dibujó.
+        if !waiting.is_empty() {
+            let mut i = 0;
+            while i < waiting.len() {
+                let ready_at = waiting[i].1;
+                let consumed = injected.front().map(|(t, _)| *t > ready_at).unwrap_or(true);
+                if last_pass > ready_at && consumed {
+                    let (inc, _, seq, kind) = waiting.remove(i);
+                    let response = match kind {
+                        BridgeWait::Input => {
+                            let lines: Vec<String> = ring_since(seq)
+                                .into_iter()
+                                .filter(|l| !l.starts_with("fps "))
+                                .collect();
+                            asteroid_bridge::Response::text(format!(
+                                "{}primer_plano: {}{}",
+                                if lines.is_empty() { String::new() } else { lines.join("\n") + "\n" },
+                                vm.foreground_activity().unwrap_or("(ninguna)"),
+                                match screen {
+                                    Screen::On => "",
+                                    Screen::Off => " (pantalla apagada)",
+                                    Screen::Locked => " (pantalla bloqueada)",
+                                }
+                            ))
+                        }
+                        BridgeWait::Launch(pkg, desc) => asteroid_bridge::vmq::launch_result(&vm, &pkg, &desc),
+                    };
+                    inc.reply(response);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        // Peticiones nuevas del puente USB.
+        if let Some(bridge) = bridge.as_ref() {
+            use asteroid_bridge::{Key, Request, Response};
+            while let Some(inc) = bridge.try_recv() {
+                idle_streak = 0;
+                let now = std::time::Instant::now();
+                let seq = ring_seq();
+                let ms = Duration::from_millis;
+                match inc.request.clone() {
+                    Request::Screenshot => {
+                        let px = if prev_pixels.len() == fb.width * fb.height {
+                            prev_pixels.clone()
+                        } else {
+                            vec![0xff00_0000u32; fb.width * fb.height]
+                        };
+                        inc.reply(Response::png(fb.width, fb.height, px));
+                    }
+                    Request::Tap(x, y) => {
+                        let (x, y) = (x as f32, y as f32);
+                        injected.push_back((now, TouchEvent::Down(x, y)));
+                        injected.push_back((now + ms(60), TouchEvent::Up(x, y)));
+                        waiting.push((inc, now + ms(60), seq, BridgeWait::Input));
+                    }
+                    Request::LongPress(x, y, hold) => {
+                        let (x, y) = (x as f32, y as f32);
+                        injected.push_back((now, TouchEvent::Down(x, y)));
+                        injected.push_back((now + ms(hold as u64), TouchEvent::Up(x, y)));
+                        waiting.push((inc, now + ms(hold as u64), seq, BridgeWait::Input));
+                    }
+                    Request::Swipe(x1, y1, x2, y2, dur) => {
+                        let steps = (dur / 16).max(1);
+                        injected.push_back((now, TouchEvent::Down(x1 as f32, y1 as f32)));
+                        for i in 1..=steps {
+                            let f = i as f32 / steps as f32;
+                            let x = x1 as f32 + (x2 - x1) as f32 * f;
+                            let y = y1 as f32 + (y2 - y1) as f32 * f;
+                            let at = now + ms(dur as u64 * i as u64 / steps as u64);
+                            injected.push_back((at, TouchEvent::Move(x, y)));
+                        }
+                        let end = now + ms(dur as u64 + 1);
+                        injected.push_back((end, TouchEvent::Up(x2 as f32, y2 as f32)));
+                        waiting.push((inc, end, seq, BridgeWait::Input));
+                    }
+                    Request::Key(key) => {
+                        let ev = match key {
+                            Key::Back => TouchEvent::Back,
+                            Key::Home => TouchEvent::Home,
+                            Key::Menu => TouchEvent::Menu,
+                            Key::Power => TouchEvent::Power,
+                        };
+                        injected.push_back((now, ev));
+                        waiting.push((inc, now, seq, BridgeWait::Input));
+                    }
+                    Request::Text(text) => {
+                        let typed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.type_text(&text)));
+                        match typed {
+                            Ok(Ok(Some(now_text))) => log_fast(&format!("puente: texto -> {now_text:?}")),
+                            Ok(Ok(None)) => log_fast("puente: texto sin campo con foco"),
+                            Ok(Err(e)) => log_fast(&format!("puente: texto bloqueado: {e:?}")),
+                            Err(_) => {
+                                log_sync("PANIC tecleando por el puente: recuperando al Launcher");
+                                let _ = vm.press_home();
+                            }
+                        }
+                        let _ = vm.refresh_adapters();
+                        waiting.push((inc, now, seq, BridgeWait::Input));
+                    }
+                    Request::Launch(pkg) => {
+                        if screen != Screen::On {
+                            inc.reply(Response::Err("pantalla apagada o bloqueada: asteroid-ctl key power y tap".into()));
+                            continue;
+                        }
+                        log_fast(&format!("puente: abrir {pkg}"));
+                        let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.launch_package(&pkg)));
+                        match opened {
+                            Ok(Ok(desc)) => {
+                                let _ = vm.refresh_adapters();
+                                waiting.push((inc, std::time::Instant::now(), seq, BridgeWait::Launch(pkg, desc)));
+                            }
+                            Ok(Err(e)) => {
+                                log_fast(&format!("puente: abrir {pkg} bloqueado: {e:?}"));
+                                inc.reply(Response::Err(format!("{pkg}: {e:?}")));
+                            }
+                            Err(_) => {
+                                log_sync(&format!("PANIC abriendo {pkg} por el puente: recuperando al Launcher"));
+                                let _ = vm.press_home();
+                                inc.reply(Response::Err(format!("{pkg}: pánico al abrir; vuelta al Launcher")));
+                            }
+                        }
+                    }
+                    Request::Log(n) => inc.reply(Response::text(bridge_log(Some(&vm), n, false))),
+                    Request::Errors(n) => inc.reply(Response::text(bridge_log(Some(&vm), n, true))),
+                    other => {
+                        let info = asteroid_bridge::vmq::HostInfo {
+                            device: "galaxy-m11",
+                            width: fb.width,
+                            height: fb.height,
+                            density: density_for_width(fb.width),
+                            uptime_s: boot_instant.elapsed().as_secs(),
+                            extra: format!(
+                                "pantalla_estado: {}\nbateria: {}\npuente: usb\n",
+                                match screen {
+                                    Screen::On => "encendida",
+                                    Screen::Off => "apagada",
+                                    Screen::Locked => "bloqueada",
+                                },
+                                match battery_state {
+                                    Some(Some((p, c))) => format!("{p}%{}", if c { " cargando" } else { "" }),
+                                    _ => "sin lectura".into(),
+                                }
+                            ),
+                        };
+                        let response = asteroid_bridge::vmq::answer(&vm, &info, &other)
+                            .unwrap_or_else(|| Response::Err(format!("no soportado: {}", other.to_line())));
+                        inc.reply(response);
+                    }
+                }
+            }
+        }
+        let mut events = touch.poll(fb.width, fb.height);
+        {
+            let now = std::time::Instant::now();
+            while let Some(&(t, ev)) = injected.front() {
+                if t > now {
+                    break;
+                }
+                injected.pop_front();
+                events.push(ev);
+            }
+        }
+        for ev in events {
             stat_touches += 1;
             idle_streak = 0;
             // Power / bloqueo antes que el tacto normal: con la
@@ -2451,6 +2679,21 @@ fn run_launcher(fb: &mut Framebuffer) {
                 (Screen::On, _) => {}
             }
             match ev {
+                TouchEvent::Down(x, y) if vm.nav_touch_down(x as i32, y as i32) => {
+                    // Barra de navegación: toque al soltar; Inicio
+                    // mantenido abre las apps recientes.
+                    press = None;
+                    nav_held = true;
+                }
+                TouchEvent::Up(..) | TouchEvent::PrimarySwitch(..) if nav_held => {
+                    nav_held = false;
+                    match vm.nav_touch_up() {
+                        Ok(Some(what)) => log_fast(&format!("navegación: {what}")),
+                        Ok(None) => {}
+                        Err(e) => log_fast(&format!("navegación bloqueada: {e:?}")),
+                    }
+                }
+                TouchEvent::Move(..) if nav_held => {}
                 TouchEvent::Down(x, y) => {
                     press = Some((x, y));
                     last = (x, y);
@@ -2586,12 +2829,18 @@ fn run_launcher(fb: &mut Framebuffer) {
                     Ok(what) => log_fast(&format!("inicio: {what}")),
                     Err(e) => log_fast(&format!("inicio bloqueado: {e:?}")),
                 },
-                TouchEvent::Menu => match vm.open_options_menu() {
+                TouchEvent::Menu => match vm.press_menu() {
                     Ok(what) => log_fast(&format!("menú: {what}")),
                     Err(e) => log_fast(&format!("menú bloqueado: {e:?}")),
                 },
                 // Interceptado arriba, nunca llega aquí.
                 TouchEvent::Power => {}
+            }
+        }
+        // Inicio mantenido: recientes sin esperar a soltar.
+        if nav_held {
+            if let Some(what) = vm.nav_touch_poll() {
+                log_fast(&format!("navegación: {what}"));
             }
         }
         // Inercia del scroll tras soltar, con fricción.
@@ -2621,7 +2870,8 @@ fn run_launcher(fb: &mut Framebuffer) {
                     prev_pixels = px;
                 }
             }
-            touch.wait(50);
+            last_pass = std::time::Instant::now();
+            touch.wait(if injected.is_empty() && waiting.is_empty() { 50 } else { 8 });
             continue;
         }
         let t_render = std::time::Instant::now();
@@ -2637,6 +2887,7 @@ fn run_launcher(fb: &mut Framebuffer) {
             }
         };
         let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
+        last_pass = std::time::Instant::now();
         let mut presented = false;
         match rendered {
             android2_vm::FrameState::Drawn(frame) => {
@@ -2741,6 +2992,8 @@ fn run_launcher(fb: &mut Framebuffer) {
         // bilizaba el M11 (sospecha de Raúl, confirmada como
         // riesgo). Reabrir puede tardar un poco más; a cambio el
         // escritorio queda quieto y predecible.
+        // Acción del puente en curso: no dormir el poll largo.
+        let timeout_ms = if injected.is_empty() && waiting.is_empty() { timeout_ms } else { timeout_ms.min(8) };
         let loop_ms = loop_start.elapsed().as_millis();
         if loop_ms > 2_000 {
             log(&format!(
