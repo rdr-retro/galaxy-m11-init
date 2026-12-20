@@ -722,6 +722,68 @@ fn basic_mounts() {
     log("montajes básicos hechos (proc/sys/dev), sin esperar almacenamiento");
 }
 
+/// Cargador de firmware (v36), el papel de ueventd en Android.
+/// Los drivers (táctil FocalTech del panel, etc.) piden firmware al
+/// arrancar; sin nadie que conteste, el kernel espera 60 s antes de
+/// rendirse y usar el firmware interno: ese era el táctil muerto
+/// los primeros segundos. Aquí se sirve el archivo si está en una
+/// ruta conocida y si no se contesta «no hay» al instante.
+fn start_firmware_helper() {
+    let _ = std::fs::write("/sys/class/firmware/timeout", "2");
+    std::thread::Builder::new()
+        .name("firmware".into())
+        .spawn(|| {
+            const PATHS: [&str; 7] = [
+                "/cache/android2rust/firmware",
+                "/android2rust/firmware",
+                "/vendor/firmware",
+                "/vendor/firmware_mnt/image",
+                "/system/etc/firmware",
+                "/system/vendor/firmware",
+                "/lib/firmware",
+            ];
+            let start = std::time::Instant::now();
+            loop {
+                if let Ok(dir) = std::fs::read_dir("/sys/class/firmware") {
+                    for e in dir.flatten() {
+                        let entry = e.path();
+                        let loading = entry.join("loading");
+                        if !loading.exists() {
+                            continue;
+                        }
+                        let req = e.file_name().to_string_lossy().replace('!', "/");
+                        let found = PATHS.iter().map(|p| Path::new(p).join(&req)).find(|p| p.is_file());
+                        let ms = start.elapsed().as_millis();
+                        match found.and_then(|p| std::fs::read(&p).ok().map(|b| (p, b))) {
+                            Some((path, bytes)) => {
+                                let ok = std::fs::write(&loading, "1").is_ok()
+                                    && std::fs::write(entry.join("data"), &bytes).is_ok()
+                                    && std::fs::write(&loading, "0").is_ok();
+                                log(&format!(
+                                    "firmware {req}: servido desde {} ({} bytes, {}) a los {ms} ms",
+                                    path.display(),
+                                    bytes.len(),
+                                    if ok { "ok" } else { "fallo al escribir" }
+                                ));
+                            }
+                            None => {
+                                let _ = std::fs::write(&loading, "-1");
+                                log(&format!(
+                                    "firmware {req}: no está en el sistema; respuesta inmediata (el driver usa su firmware interno) a los {ms} ms"
+                                ));
+                            }
+                        }
+                    }
+                }
+                // Atento al arranque; después, de vez en cuando
+                // (al despertar la pantalla el táctil puede pedirlo).
+                let pause = if start.elapsed() < Duration::from_secs(60) { 20 } else { 250 };
+                std::thread::sleep(Duration::from_millis(pause));
+            }
+        })
+        .ok();
+}
+
 /// Busca y monta cache y SD por PARTNAME en sysfs (los enlaces
 /// /dev/block/by-name los crea el init de Android, no existen
 /// aquí), cada mount con timeout, dejando log en cuanto algo
@@ -2104,6 +2166,7 @@ fn reap_zombies() {
 fn run() {
     log("android2-rust init v26 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
+    start_firmware_helper();
     refresh_mount_cache();
     // Directo: almacenamiento, pantalla, escritorio. Sin colores
     // ni vibraciones; el error solo se pinta si algo falla.
@@ -2532,7 +2595,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut last_pass = std::time::Instant::now();
     let mut power_down_at: Option<std::time::Instant> = None;
     log(&format!(
-        "loop v35: menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v36: firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)

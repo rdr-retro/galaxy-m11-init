@@ -1246,3 +1246,19 @@ no tenía plazo y corría en el hilo de la interfaz.
 
 Pendiente medido: con el móvil cargando, el icono animado de batería
 repinta la pantalla entera cada segundo (40 ms por frame en el M11).
+
+## v36: táctil desde el primer segundo (2026-12-20)
+
+Medido con el puente en la v35: el bucle del sistema daba ~67
+vueltas por segundo desde el primer frame, pero el log decía «0
+eventos táctiles» en todas las ventanas de 5 s: el kernel no
+entregaba toques. El táctil FocalTech (FT8165, integrado en el
+panel) pide su firmware al arrancar; en Android lo sirve ueventd y
+aquí nadie contestaba, así que el kernel esperaba su plazo (60 s)
+antes de usar el firmware interno. El init arranca ahora un
+cargador de firmware: sirve el archivo si está en
+`/cache/android2rust/firmware/` (u otras rutas conocidas) y si no
+contesta «no hay» al instante; además baja el plazo del kernel a
+2 s. Cada petición queda en el log («firmware …»).
+`asteroid-ctl dmesg` y `asteroid-ctl cat RUTA` leen el log del
+kernel y `/proc`/`/sys` desde el PC para confirmarlo.
