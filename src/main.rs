@@ -1,4 +1,4 @@
-//! android2-rust como init (PID 1) para Samsung Galaxy M11 SM-M115F.
+//! asteroid-rust como init (PID 1) para Samsung Galaxy M11 SM-M115F.
 //!
 //! Sobre el kernel Samsung (SDM450, pantalla 720x1560): monta
 //! /proc /sys /dev, abre el framebuffer (/dev/graphics/fb0 o
@@ -35,9 +35,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use android2_apk::layout::ApkResources;
-use android2_apk::Apk;
-use android2_vm::{InstalledPackage, PackageActivity, Vm};
+use asteroid_apk::layout::ApkResources;
+use asteroid_apk::Apk;
+use asteroid_vm::{InstalledPackage, PackageActivity, Vm};
 
 mod camera_hal;
 mod lp;
@@ -1914,8 +1914,8 @@ fn boot(
     // apps se dibujan encima, la barra reserva su altura.
     vm.set_nav_bar(true);
     vm.set_window_title("");
-    let describe = |vm: &Vm, e: &android2_vm::VmError| match e {
-        android2_vm::VmError::UncaughtException(h) => {
+    let describe = |vm: &Vm, e: &asteroid_vm::VmError| match e {
+        asteroid_vm::VmError::UncaughtException(h) => {
             format!("excepción no capturada {}", vm.describe_exception(*h))
         }
         other => format!("{other:?}"),
@@ -2005,11 +2005,11 @@ fn boot(
         .map_err(|e| describe(&vm, &e))?;
     vm.call_instance(bundle, "<init>", "()V", &[bundle])
         .map_err(|e| describe(&vm, &e))?;
-    vm.call_instance(act, "onCreate", "(Landroid/os/Bundle;)V", &[act, bundle])
+    vm.perform_activity_lifecycle(act, "onCreate", bundle)
         .map_err(|e| describe(&vm, &e))?;
-    vm.call_instance(act, "onStart", "()V", &[act])
+    vm.perform_activity_lifecycle(act, "onStart", 0)
         .map_err(|e| describe(&vm, &e))?;
-    vm.call_instance(act, "onResume", "()V", &[act])
+    vm.perform_activity_lifecycle(act, "onResume", 0)
         .map_err(|e| describe(&vm, &e))?;
     let _ = vm.refresh_adapters();
     log("Launcher Éclair 2.0 arrancado en el Galaxy M11 (interactivo; runtimes en fondo)");
@@ -2104,7 +2104,7 @@ fn reap_zombies() {
 }
 
 fn run() {
-    log("android2-rust init v26 para Galaxy M11 SM-M115F (PID 1 vivo)");
+    log("asteroid-rust init v26 para Galaxy M11 SM-M115F (PID 1 vivo)");
     basic_mounts();
     start_firmware_helper();
     refresh_mount_cache();
@@ -2217,7 +2217,7 @@ fn boot_animation_loop(
     }
     let mut frames = Vec::with_capacity(BOOT_FRAMES.len());
     for bytes in BOOT_FRAMES {
-        frames.push(android2_vm::png::decode_png(bytes)?);
+        frames.push(asteroid_vm::png::decode_png(bytes)?);
     }
     let (fw, fh) = (frames[0].width, frames[0].height);
     // Logo al 90% del ancho del panel, centrado, sin deformar.
@@ -2335,7 +2335,7 @@ fn bridge_local(request: &asteroid_bridge::Request) -> Option<asteroid_bridge::R
             Ok(report) => Response::text(report),
             Err(error) => Response::Err(format!("mountsuper: {error}")),
         }),
-        Request::Sample(ms) => Some(Response::text(android2_vm::hang::sample(
+        Request::Sample(ms) => Some(Response::text(asteroid_vm::hang::sample(
             50_000,
             Duration::from_millis(*ms as u64),
         ))),
@@ -2382,7 +2382,7 @@ fn power_message(fb: &mut Framebuffer, text: &str) {
 }
 
 /// Log del init + del framework para `asteroid-ctl log/errors`.
-fn bridge_log(vm: Option<&android2_vm::Vm>, n: usize, errors_only: bool) -> String {
+fn bridge_log(vm: Option<&asteroid_vm::Vm>, n: usize, errors_only: bool) -> String {
     let keep = |l: &String| !errors_only || asteroid_bridge::vmq::is_error_line(l);
     let init: Vec<String> = ring_tail(2000).into_iter().filter(|l| keep(l)).collect();
     let mut out = String::from("== init ==\n");
@@ -2402,7 +2402,7 @@ fn serve_boot_error(bridge: &asteroid_bridge::Bridge, error: &str, px: &[u32], w
     while let Some(inc) = bridge.try_recv() {
         let response = match &inc.request {
             Request::Hello => Response::text(format!(
-                "sistema: ASTEROID android2-rust\ndispositivo: galaxy-m11\npantalla: {width}x{height}\nestado: ARRANQUE FALLIDO: {error}\n{}",
+                "sistema: ASTEROID asteroid-rust\ndispositivo: galaxy-m11\npantalla: {width}x{height}\nestado: ARRANQUE FALLIDO: {error}\n{}",
                 asteroid_bridge::sys::proc_report()
             )),
             Request::Screenshot => Response::png(width, height, px.to_vec()),
@@ -2439,7 +2439,7 @@ fn run_launcher(fb: &mut Framebuffer) {
                 if stalled >= 8 && last > 0 && anr_for != last {
                     anr_for = last;
                     log_sync(&format!("ANR: bucle principal parado {stalled} s; parando la app"));
-                    android2_vm::hang::interrupt();
+                    asteroid_vm::hang::interrupt();
                 }
                 if stalled < 15 {
                     if let Some(wd) = watchdog.as_mut() {
@@ -2550,7 +2550,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut last_pass = std::time::Instant::now();
     let mut power_down_at: Option<std::time::Instant> = None;
     log(&format!(
-        "loop v43: mini-capa vendor cámara (binder+hwservicemanager+mm-qcamera+HAL) + mountsuper bajo demanda, iconos a densidad nativa, Navegador y Cámara de Android 4.0 (AOSP), pantalla de bloqueo real de Android 2.2 (pestañas), multitarea al cambiar de app, hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v44: codigo nativo real (enlazador ELF/bionic/JNI, WhatsApp onCreate en host), SystemUI 17, perfil moderno, renombre Asteroid + mountsuper bajo demanda, iconos a densidad nativa, Navegador y Cámara de Android 4.0 (AOSP), pantalla de bloqueo real de Android 2.2 (pestañas), multitarea al cambiar de app, hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)
@@ -2588,7 +2588,7 @@ fn run_launcher(fb: &mut Framebuffer) {
             }
         }
         // ANR: la app atascada ya ha sido parada; vuelta al Launcher.
-        if android2_vm::hang::take_interrupt() {
+        if asteroid_vm::hang::take_interrupt() {
             let fg = vm.foreground_activity().unwrap_or("-").to_string();
             log_sync(&format!("ANR: {fg} no respondía; parada y vuelta al Launcher"));
             press = None;
@@ -3030,9 +3030,9 @@ fn run_launcher(fb: &mut Framebuffer) {
         }
         if let Some(action) = vm.take_power_action() {
             let (mode, text) = match action {
-                android2_vm::gui::PowerAction::PowerOff => ("off", "Apagando..."),
-                android2_vm::gui::PowerAction::Reboot => ("normal", "Reiniciando..."),
-                android2_vm::gui::PowerAction::Recovery => ("recovery", "Reiniciando en modo recovery..."),
+                asteroid_vm::gui::PowerAction::PowerOff => ("off", "Apagando..."),
+                asteroid_vm::gui::PowerAction::Reboot => ("normal", "Reiniciando..."),
+                asteroid_vm::gui::PowerAction::Recovery => ("recovery", "Reiniciando en modo recovery..."),
             };
             power_message(fb, text);
             system_reboot(mode);
@@ -3071,14 +3071,14 @@ fn run_launcher(fb: &mut Framebuffer) {
                 log_sync("PANIC en render: recuperando al Launcher");
                 let _ = vm.press_home();
                 prev_pixels = Vec::new();
-                android2_vm::FrameState::NoContent
+                asteroid_vm::FrameState::NoContent
             }
         };
         let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
         last_pass = std::time::Instant::now();
         let mut presented = false;
         match rendered {
-            android2_vm::FrameState::Drawn(frame) => {
+            asteroid_vm::FrameState::Drawn(frame) => {
                 diag_shown = false;
                 idle_streak = 0;
                 stat_render_ms += render_ms;
@@ -3102,11 +3102,11 @@ fn run_launcher(fb: &mut Framebuffer) {
                     log("primer frame del Launcher presentado (escritorio directo, sin colores)");
                 }
             }
-            android2_vm::FrameState::Unchanged => {
+            asteroid_vm::FrameState::Unchanged => {
                 stat_idle += 1;
                 idle_streak += 1;
             }
-            android2_vm::FrameState::NoContent => {
+            asteroid_vm::FrameState::NoContent => {
                 idle_streak += 1;
                 if !diag_shown {
                     diag_shown = true;
@@ -3212,7 +3212,7 @@ fn first_signal() {
     mount("proc", "/proc", "proc");
     mount("sysfs", "/sys", "sysfs");
     mount("devtmpfs", "/dev", "devtmpfs");
-    log("android2-rust init v26: PID 1 vivo, arranque directo al escritorio con barra de navegación");
+    log("asteroid-rust init v26: PID 1 vivo, arranque directo al escritorio con barra de navegación");
 }
 
 fn main() {
