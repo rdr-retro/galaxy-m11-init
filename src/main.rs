@@ -2190,15 +2190,16 @@ impl BootAnimation {
     }
 }
 
-/// Secuencia de Raúl (Blender, 60 fotogramas PNG en bucle,
-/// logo «asteroid» con barrido de brillo) embebida en el init:
-/// assets/bootanimation/0001..0060.png, reescalados a 648x106
-/// y cuantizados a paleta (430 KB en total; los originales
-/// 1867x305 quedan en su zip). Fondo negro (v30, pedido por
-/// Raúl): el logo oscuro con transparencia se compone sobre
-/// negro tal cual, sin recolorearlo.
+/// Secuencia de Raúl v45 «Wake up»: SVG SMIL renderizado a
+/// 139 fotogramas PNG 540x540 (assets/bootanimation/, 1,2 MB
+/// cuantizados). Intro de 86 fotogramas a 20 fps una vez (logo sube y
+/// entra el texto «asteroid») y luego el ciclo del aura
+/// (53) en bucle. Cada fotograma se decodifica bajo
+/// demanda: decodificar los 139 de golpe
+/// serían >100 MB en un móvil que ya carga WhatsApp.
 /// Vacío si el build no encontró los PNG (ver build.rs).
 const BOOT_FRAMES: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/boot_frames.rs"));
+const BOOT_INTRO_FRAMES: usize = 86;
 
 fn boot_animation_loop(
     width: usize,
@@ -2206,20 +2207,14 @@ fn boot_animation_loop(
     stop: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
-    // Decodificar una vez: 60 fotogramas 648x106 en memoria.
     if BOOT_FRAMES.is_empty() {
-        // Compilado sin los PNG de la bootanimation: negro hasta
-        // que el escritorio esté listo.
         let mut fb = Framebuffer::open()?;
         fb.blit(&vec![0xff00_0000u32; width * height]);
         log("bootanimation: init compilado sin los PNG, pantalla negra hasta el escritorio");
         return Ok(());
     }
-    let mut frames = Vec::with_capacity(BOOT_FRAMES.len());
-    for bytes in BOOT_FRAMES {
-        frames.push(asteroid_vm::png::decode_png(bytes)?);
-    }
-    let (fw, fh) = (frames[0].width, frames[0].height);
+    let first = asteroid_vm::png::decode_png(BOOT_FRAMES[0])?;
+    let (fw, fh) = (first.width, first.height);
     // Logo al 90% del ancho del panel, centrado, sin deformar.
     let lw = (width * 9 / 10).max(1);
     let lh = (lw * fh / fw).max(1);
@@ -2231,31 +2226,42 @@ fn boot_animation_loop(
     let mut frame = vec![0xff00_0000u32; width * height];
     fb.blit(&frame);
     log(&format!(
-        "bootanimation de Raúl: 60 fotogramas en bucle a 30 fps, logo {lw}x{lh} centrado en {width}x{height} sobre negro"
+        "bootanimation Wake up de Raúl: {} fotogramas a 20 fps (intro {} + bucle aura), logo {lw}x{lh} centrado en {width}x{height} sobre negro",
+        BOOT_FRAMES.len(),
+        BOOT_INTRO_FRAMES.min(BOOT_FRAMES.len())
     ));
     let start = std::time::Instant::now();
+    let mut last_idx = usize::MAX;
     while !stop.load(Ordering::Relaxed) {
-        let idx = ((start.elapsed().as_millis() / 33) as usize) % frames.len();
-        let img = &frames[idx];
-        for y in 0..lh {
-            let sy = (y * fh / lh).min(fh - 1);
-            for x in 0..lw {
-                let sx = (x * fw / lw).min(fw - 1);
-                let p = img.pixels[sy * fw + sx];
-                let a = ((p >> 24) & 0xff) as u32;
-                // Alfa sobre negro.
-                let blend = |c: u32| c * a / 255;
-                let (r, g, b) = (
-                    blend((p >> 16) & 0xff),
-                    blend((p >> 8) & 0xff),
-                    blend(p & 0xff),
-                );
-                frame[(y0 + y) * width + x0 + x] =
-                    0xff00_0000 | (r << 16) | (g << 8) | b;
+        let tick = (start.elapsed().as_millis() / 50) as usize;
+        let intro = BOOT_INTRO_FRAMES.min(BOOT_FRAMES.len());
+        let idx = if tick < intro || BOOT_FRAMES.len() <= intro {
+            tick % BOOT_FRAMES.len()
+        } else {
+            intro + (tick - intro) % (BOOT_FRAMES.len() - intro)
+        };
+        if idx != last_idx {
+            last_idx = idx;
+            let img = asteroid_vm::png::decode_png(BOOT_FRAMES[idx])?;
+            for y in 0..lh {
+                let sy = (y * img.height / lh).min(img.height - 1);
+                for x in 0..lw {
+                    let sx = (x * img.width / lw).min(img.width - 1);
+                    let p = img.pixels[sy * img.width + sx];
+                    let a = ((p >> 24) & 0xff) as u32;
+                    let blend = |c: u32| c * a / 255;
+                    let (r, g, b) = (
+                        blend((p >> 16) & 0xff),
+                        blend((p >> 8) & 0xff),
+                        blend(p & 0xff),
+                    );
+                    frame[(y0 + y) * width + x0 + x] =
+                        0xff00_0000 | (r << 16) | (g << 8) | b;
+                }
             }
+            fb.blit_rect(&frame, (x0, y0, x0 + lw, y0 + lh));
         }
-        fb.blit_rect(&frame, (x0, y0, x0 + lw, y0 + lh));
-        std::thread::sleep(Duration::from_millis(33));
+        std::thread::sleep(Duration::from_millis(16));
     }
     Ok(())
 }
@@ -2550,7 +2556,7 @@ fn run_launcher(fb: &mut Framebuffer) {
     let mut last_pass = std::time::Instant::now();
     let mut power_down_at: Option<std::time::Instant> = None;
     log(&format!(
-        "loop v44: codigo nativo real (enlazador ELF/bionic/JNI, WhatsApp onCreate en host), SystemUI 17, perfil moderno, renombre Asteroid + mountsuper bajo demanda, iconos a densidad nativa, Navegador y Cámara de Android 4.0 (AOSP), pantalla de bloqueo real de Android 2.2 (pestañas), multitarea al cambiar de app, hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
+        "loop v45: Ajustes y WhatsApp 2.27.1.71 instalados, bootanimation Wake up,  codigo nativo real (enlazador ELF/bionic/JNI, WhatsApp onCreate en host), SystemUI 17, perfil moderno, renombre Asteroid + mountsuper bajo demanda, iconos a densidad nativa, Navegador y Cámara de Android 4.0 (AOSP), pantalla de bloqueo real de Android 2.2 (pestañas), multitarea al cambiar de app, hilos Java reales (AsyncTask fuera de la interfaz), firmware al instante (táctil sin esperar 60 s), dmesg/cat por USB, menú de apagado (power mantenido, recovery), ANR en 8 s en vez de reinicio, red: fallo inmediato sin conexión y DNS con plazo, muestreo de cuelgues por USB, puente USB ASTEROID (asteroid-ctl), botón menú clásico, recientes con inicio mantenido, recursos gráficos vectoriales/nine-patch, arranque interactivo, runtimes en fondo, presupuesto por frame, arrastre tirador cajón, bootanimation fondo negro, estabilidad (sin precarga, multitarea acotada), render nativo {}x{} densidad {}, poll táctil sin sleep fijo, scroll con inercia, barra navegación blanca, batería real",
         fb.width,
         fb.height,
         density_for_width(fb.width)

@@ -1,5 +1,5 @@
 #!/sbin/sh
-# Instalador TWRP android2-rust para Galaxy M11 SM-M115F.
+# Instalador TWRP asteroid-rust para Galaxy M11 SM-M115F.
 # 1) Copia previa de la partición boot a /sdcard.
 # 2) Instala el sistema en /cache/android2rust (sin cifrar); si
 #    cache no monta en este TWRP (v2 falló así en el M11 de Raúl:
@@ -112,7 +112,7 @@ fail() { ui "ERROR: $1"; exit 1; }
 # la interfaz): Market 2 ya no congela el sistema al pulsar Continuar.
 # v38: pantalla de bloqueo real de Android 2.2 (pestañas desbloquear
 # y sonido), multitarea al reabrir apps, modo de timbre normal.
-BUILD=v40
+BUILD=v45
 ui "ASTEROID para Galaxy M11 SM-M115F ($BUILD, SIN wipe cache)"
 BOOT=/dev/block/by-name/boot
 [ -e "$BOOT" ] || BOOT=/dev/block/bootdevice/by-name/boot
@@ -206,7 +206,7 @@ for oldlog in "$SYSROOT/init.log" "$SYSROOT/stage.txt" "$BACKUP_DIR/android2rust
 done
 # Copiar primero a un directorio nuevo en el mismo volumen. Si no
 # cabe, conservar el sistema instalado. No reemplazar data ni storage.
-for req in apps/launcher.apk apps/market2.apk android2rust-init manifest.json; do
+for req in apps/launcher.apk apps/market2.apk apps/settings.apk apps/whatsapp.apk android2rust-init manifest.json; do
   [ -s "$PAYLOAD/$req" ] || fail "falta $req en el zip"
 done
 for dest in "$SYSROOT" "$SYSROOT/apps" "$SYSROOT/data" "$SYSROOT/storage"; do
@@ -229,10 +229,10 @@ done
 mv -f "$STAGE/android2rust-init" "$STAGE/restore-boot.sh" "$STAGE/manifest.json" "$SYSROOT/" || fail "falló la actualización del init"
 rmdir "$STAGE/apps" "$STAGE"
 chmod 755 "$SYSROOT/android2rust-init" 2>/dev/null
-for req in apps/launcher.apk apps/market2.apk android2rust-init manifest.json; do
+for req in apps/launcher.apk apps/market2.apk apps/settings.apk apps/whatsapp.apk android2rust-init manifest.json; do
   [ -e "$SYSROOT/$req" ] || fail "sistema incompleto: falta $req en $SYSROOT, boot NO tocado"
 done
-ui "sistema completo: launcher.apk Eclair, Market 2, init y manifest"
+ui "sistema completo: launcher.apk Eclair, Market 2, Ajustes, WhatsApp, init y manifest"
 INIT_MAGIC=$(od -An -tx1 -N4 "$SYSROOT/android2rust-init" | tr -d ' ')
 [ "$INIT_MAGIC" = "7f454c46" ] || fail "android2rust-init no es ELF (magic $INIT_MAGIC), boot NO tocado"
 INIT_SIZE=$(stat -c %s "$SYSROOT/android2rust-init")
