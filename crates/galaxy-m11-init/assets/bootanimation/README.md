@@ -8,7 +8,7 @@ los 3,05 s y el texto entra a los 3,60 s. Intro de
 4,3 s y aura cada 2,65 s.
 
 El init no reproduce SVG: aquí van 139 fotogramas PNG
-540×540 cuantizados a paleta (1,2 MB), renderizados del
+648×648 a todo color (1,6 MB), renderizados del
 SVG evaluando sus animaciones SMIL a 20 fps (t=0 a 6,9 s,
 recorte centrado en el logo con el aura completa). El
 init reproduce los 86 primeros (intro) una vez y luego

@@ -2,7 +2,7 @@
 """Dibuja la bootanimation SVG (SMIL) como los PNG que embebe el init.
 
 Uso: python3 -I render-bootanim.py ANIMACION.svg CARPETA_SALIDA [resvg]
-139 fotogramas de 540x540 a 20 fps (86 de intro y 53 del ciclo del aura).
+139 fotogramas de 648x648 (el 90 % de los 720 del panel, sin escalar) a 20 fps (86 de intro y 53 del ciclo del aura).
 Necesita resvg (cargo install resvg) y Pillow."""
 import concurrent.futures, copy, os, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
@@ -45,13 +45,13 @@ def frame(n):
             v = value(a, n * 0.05)
             if v is not None: el.set(a.get("attributeName"), v)
             el.remove(a)
-    r.set("width", "540"); r.set("height", "540"); r.set("viewBox", "0 420 1080 1080")
+    r.set("width", "648"); r.set("height", "648"); r.set("viewBox", "0 420 1080 1080")
     with tempfile.TemporaryDirectory() as d:
         ET.ElementTree(r).write(d + "/f.svg")
         subprocess.run([resvg, d + "/f.svg", d + "/f.png"], check=True)
-        im = Image.new("RGB", (540, 540))
+        im = Image.new("RGB", (648, 648))
         im.paste(p := Image.open(d + "/f.png").convert("RGBA"), mask=p)
-        im.quantize(64, dither=Image.Dither.NONE).save(f"{out}/{n+1:04}.png", optimize=True)
+        im.save(f"{out}/{n+1:04}.png", optimize=True)
 
 with concurrent.futures.ThreadPoolExecutor(3) as ex:
     list(ex.map(frame, range(139)))

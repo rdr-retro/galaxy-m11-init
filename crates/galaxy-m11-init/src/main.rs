@@ -59,7 +59,7 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "82" } }
+macro_rules! version { () => { "83" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
@@ -2643,8 +2643,8 @@ impl BootAnimation {
 }
 
 /// Secuencia de Raúl v45 «Wake up»: SVG SMIL renderizado a
-/// 139 fotogramas PNG 540x540 (assets/bootanimation/, 1,2 MB
-/// cuantizados). Intro de 86 fotogramas a 20 fps una vez (logo sube y
+/// 139 fotogramas PNG 648x648 (assets/bootanimation/, 2 MB): el 90 %
+/// del ancho del M11, para no escalarlos. Intro de 86 fotogramas a 20 fps una vez (logo sube y
 /// entra el texto «asteroid») y luego el ciclo del aura
 /// (53) en bucle. Cada fotograma se decodifica bajo
 /// demanda: decodificar los 139 de golpe
@@ -2666,6 +2666,32 @@ fn boot_frame(tick: usize, intro: usize, total: usize) -> usize {
 fn boot_end(tick: usize, intro: usize, total: usize) -> usize {
     let (base, cycle) = if total > intro { (intro, total - intro) } else { (0, total) };
     if tick <= total { total } else { base + (tick - base).div_ceil(cycle) * cycle }
+}
+
+/// Pinta el logo a `lw`x`lh` sobre negro. Los fotogramas ya vienen a la medida
+/// del panel del M11 y pasan tal cual; en otra medida se mezclan los vecinos.
+fn boot_logo(img: &asteroid_vm::png::PngImage, lw: usize, lh: usize, mut put: impl FnMut(usize, usize, u32)) {
+    let axis = |n: usize, out: usize, max: usize| {
+        let at = ((n as f32 + 0.5) * max as f32 / out as f32 - 0.5).clamp(0.0, (max - 1) as f32);
+        (at as usize, (at as usize + 1).min(max - 1), at.fract())
+    };
+    let same = (img.width, img.height) == (lw, lh);
+    let columns: Vec<_> = (0..lw).map(|x| axis(x, lw, img.width)).collect();
+    for y in 0..lh {
+        let (r0, r1, v) = axis(y, lh, img.height);
+        for (x, &(c0, c1, u)) in columns.iter().enumerate() {
+            let at = |r: usize, c: usize| img.pixels[r * img.width + c];
+            if same && at(y, x) >> 24 == 0xff {
+                put(x, y, at(y, x));
+                continue;
+            }
+            let corners = [(at(r0, c0), (1.0 - u) * (1.0 - v)), (at(r0, c1), u * (1.0 - v)), (at(r1, c0), (1.0 - u) * v), (at(r1, c1), u * v)];
+            let channel = |shift: u32| {
+                corners.iter().map(|(p, k)| ((p >> shift & 0xff) * (p >> 24)) as f32 / 255.0 * k).sum::<f32>().round() as u32
+            };
+            put(x, y, 0xff00_0000 | channel(16) << 16 | channel(8) << 8 | channel(0));
+        }
+    }
 }
 
 fn boot_animation_loop(
@@ -2717,22 +2743,7 @@ fn boot_animation_loop(
         if idx != last_idx {
             last_idx = idx;
             let img = asteroid_vm::png::decode_png(BOOT_FRAMES[idx])?;
-            for y in 0..lh {
-                let sy = (y * img.height / lh).min(img.height - 1);
-                for x in 0..lw {
-                    let sx = (x * img.width / lw).min(img.width - 1);
-                    let p = img.pixels[sy * img.width + sx];
-                    let a = ((p >> 24) & 0xff) as u32;
-                    let blend = |c: u32| c * a / 255;
-                    let (r, g, b) = (
-                        blend((p >> 16) & 0xff),
-                        blend((p >> 8) & 0xff),
-                        blend(p & 0xff),
-                    );
-                    frame[(y0 + y) * width + x0 + x] =
-                        0xff00_0000 | (r << 16) | (g << 8) | b;
-                }
-            }
+            boot_logo(&img, lw, lh, |x, y, c| frame[(y0 + y) * width + x0 + x] = c);
             fb.blit_rect(&frame, (x0, y0, x0 + lw, y0 + lh));
         }
         std::thread::sleep(Duration::from_millis(16));
@@ -3984,6 +3995,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{boot_end, boot_frame, dirty_rect, map_axis, read_battery_in, saved_time_zone};
+
+    #[test]
+    fn the_boot_logo_is_drawn_smooth_and_at_the_panel_size() {
+        let first = asteroid_vm::png::decode_png(super::BOOT_FRAMES[100]).unwrap();
+        assert_eq!((first.width, first.height), (648, 648), "el 90 % de los 720 del panel");
+        let mut out = vec![0; 648 * 648];
+        super::boot_logo(&first, 648, 648, |x, y, c| out[y * 648 + x] = c);
+        assert!(out == first.pixels, "a su medida no se toca ningún píxel");
+        // En otra medida, un escalón se convierte en tonos intermedios.
+        let step = asteroid_vm::png::PngImage { width: 2, height: 1, pixels: vec![0xff00_0000, 0xffff_ffff], nine_patch: None };
+        let mut row = vec![0; 8];
+        super::boot_logo(&step, 8, 1, |x, _, c| row[x] = c & 0xff);
+        assert!(row.windows(2).all(|w| w[0] <= w[1]) && row.iter().any(|&c| c > 0x20 && c < 0xe0), "{row:x?}");
+    }
 
     #[test]
     fn la_animacion_de_arranque_acaba_entera() {

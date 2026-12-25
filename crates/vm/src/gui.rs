@@ -3068,6 +3068,8 @@ impl RegionOp {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ClipRegion {
     pub parts: Vec<(Vec<SubPath>, FillType, RegionOp)>,
+    /// Lo puso una app moderna: su borde, si no es recto, se suaviza.
+    pub smooth: bool,
 }
 
 fn winding_contains(subs: &[SubPath], x: f32, y: f32, even_odd: bool) -> bool {
@@ -3189,6 +3191,10 @@ impl ClipRegion {
         }
         Some(out)
     }
+    /// Recorte con forma (un círculo, un rectángulo girado). Las apps modernas
+    /// lo ven con el borde suave aunque su pincel no lo pida, como en la GPU de
+    /// Android; las antiguas conservan el corte duro que tenían.
+    pub fn is_curved(&self) -> bool { self.smooth && self.as_rect().is_none() }
     /// Bounds from intersect/replace parts, if any constrain us.
     pub fn bounds(&self) -> Option<(f32, f32, f32, f32)> {
         let mut out: Option<(f32, f32, f32, f32)> = None;
@@ -3574,8 +3580,9 @@ fn raster_fill(
     let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
     // A single axis-aligned rect gets analytic coverage
     // (drawColor/drawRect/drawPaint are the hot calls).
+    let curved = clip.is_curved();
     let rect = match polys {
-        [p] if p.len() == 4 => {
+        [p] if p.len() == 4 && !curved => {
             let (l, t, r, b) = p.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, q| {
                 (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1))
             });
@@ -3583,7 +3590,7 @@ fn raster_fill(
         }
         _ => None,
     };
-    let ss = if paint.anti_alias && rect.is_none() { 4u32 } else { 1 };
+    let ss = if curved || paint.anti_alias && rect.is_none() { 4u32 } else { 1 };
     let mut rows = RowCover::new(x0, w, ss);
     let mut runs: Vec<Run> = Vec::new();
     // El desenfoque necesita la cobertura entera antes de pintar.
@@ -3924,11 +3931,11 @@ pub(super) fn raster_fill(
     let x1 = ((br.ceil() as i32) + pad).min(img.width as i32);
     let y1 = ((bb.ceil() as i32) + pad).min(img.height as i32);
     if x1 <= x0 || y1 <= y0 { return; }
-    let ss: i32 = if paint.anti_alias { 4 } else { 1 };
+    let ss: i32 = if paint.anti_alias || clip.is_curved() { 4 } else { 1 };
     let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
     // Fast path: a single axis-aligned rect gets analytic
     // coverage (drawColor/drawRect/drawPaint are the hot calls).
-    let rect_fast: Option<(f32, f32, f32, f32)> = if polys.len() == 1 && polys[0].len() == 4 {
+    let rect_fast: Option<(f32, f32, f32, f32)> = if !clip.is_curved() && polys.len() == 1 && polys[0].len() == 4 {
         let p = &polys[0];
         let (l, t, r, b) = (
             p.iter().map(|q| q.0).fold(f32::MAX, f32::min),
@@ -4108,7 +4115,7 @@ pub(super) fn raster_fill(
         }
         x0 = x0.max(0); y0 = y0.max(0);
         x1 = x1.min(img.width as i32); y1 = y1.min(img.height as i32);
-        let ss: i32 = if paint.anti_alias { 4 } else { 1 };
+        let ss: i32 = if paint.anti_alias || self.clip.is_curved() { 4 } else { 1 };
         let mode = paint.mode();
         let paint_alpha = (paint.color >> 24) & 0xff;
         let clip_rect = self.clip.as_rect();
@@ -4250,11 +4257,13 @@ impl Canvas2D {
             poly.iter().map(|p| self.matrix.map(p.0, p.1)).collect(), true,
         )];
         self.clip.parts.push((device, FillType::Winding, op));
+        self.clip.smooth = modern();
         !self.clip.is_empty()
     }
     pub fn clip_path(&mut self, path: &PathData, op: RegionOp) -> bool {
         let device = self.device_subs(&path.flatten());
         self.clip.parts.push((device, path.fill_type, op));
+        self.clip.smooth = modern();
         !self.clip.is_empty()
     }
     pub fn clip_bounds(&self, img_w: i32, img_h: i32) -> (i32, i32, i32, i32) {
@@ -4443,7 +4452,7 @@ impl Canvas2D {
         }
         x0 = x0.max(0); y0 = y0.max(0);
         x1 = x1.min(img.width as i32); y1 = y1.min(img.height as i32);
-        let ss: i32 = if paint.anti_alias { 4 } else { 1 };
+        let ss: i32 = if paint.anti_alias || self.clip.is_curved() { 4 } else { 1 };
         let mode = paint.mode();
         let paint_alpha = (paint.color >> 24) & 0xff;
         let clip_rect = self.clip.as_rect();
@@ -4526,7 +4535,7 @@ impl Canvas2D {
         }
         let (x0, y0, x1, y1) = (b.0.max(0), b.1.max(0), b.2.min(img.width as i32), b.3.min(img.height as i32));
         if x0 >= x1 || y0 >= y1 { return; }
-        let ss = if paint.anti_alias { 4u32 } else { 1 };
+        let ss = if paint.anti_alias || self.clip.is_curved() { 4u32 } else { 1 };
         let (sw, sh) = (src.width as i32, src.height as i32);
         let w = (x1 - x0) as usize;
         let sample = |k: u32, from: i32| from as f32 + (k as f32 + 0.5) / ss as f32;
@@ -8255,7 +8264,7 @@ mod fast_raster_tests {
         }
         fn clip(&mut self) -> ClipRegion {
             let ops = [RegionOp::Intersect, RegionOp::Intersect, RegionOp::Intersect, RegionOp::Difference, RegionOp::Union, RegionOp::Xor, RegionOp::ReverseDifference, RegionOp::Replace];
-            ClipRegion { parts: (0..self.below(4)).map(|_| {
+            ClipRegion { smooth: self.below(2) == 0, parts: (0..self.below(4)).map(|_| {
                 let subs = (0..1 + self.below(2)).map(|_| (self.poly(), true)).collect();
                 (subs, self.fill(), ops[self.below(8) as usize])
             }).collect() }
