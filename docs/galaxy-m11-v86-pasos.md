@@ -2,7 +2,7 @@
 
 Fecha: 2026-12-25. Llega por **Ajustes > About device > Updates**.
 
-- `modem.rs` escucha el servicio de voz (QMI 9): avisa de la llamada, coge (`0x21`) y cuelga (`0x20`).
+- `modem.rs` escucha el servicio de voz (QMI 9): avisa de la llamada, coge (`0x22`) y cuelga (`0x21`); en la v86 publicada estaban cambiados por error.
 - `CallActivity`, en la app de bloqueo, es la pantalla: las mismas pestañas, verde y roja. Usa las órdenes
   normales de Android (`TelecomManager`, `ACTION_PHONE_STATE_CHANGED`); solo ella puede coger o colgar.
 - `MorphView` dibuja la transformación de figuras de Material 3 Expressive. Las curvas se emparejan en el PC

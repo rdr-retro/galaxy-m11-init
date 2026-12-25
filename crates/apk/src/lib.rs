@@ -699,6 +699,7 @@ impl Apk {
     /// Resolve the icon for the display before decoding, so a native
     /// xhdpi icon is never reduced to mdpi and enlarged again.
     pub fn icon_image_for_density(&self, density: f32) -> Option<asteroid_vm::gui::GuiImage> {
+        if let Some(own) = crate::install::own_icon(self, density) { return Some(own); }
         let res_id = self.manifest.application_icon
             .or_else(|| self.manifest.launcher_activity().and_then(|a| a.icon))
             .or_else(|| self.manifest.home_activity().and_then(|a| a.icon))?;

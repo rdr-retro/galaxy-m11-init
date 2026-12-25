@@ -57,7 +57,8 @@ pub fn remove_legacy_icons(dir: &Path, package: &str) {
 /// to a 48dp bitmap once and kept in `cache_dir`, reused while the
 /// cache is newer than the APK file.
 pub fn legacy_icon(apk: &Apk, density: f32, cache_dir: Option<&Path>, apk_path: Option<&Path>) -> Option<asteroid_vm::gui::GuiImage> {
-    if !apk.icon_is_modern(density) {
+    // Los nuestros no se guardan: un icono viejo en disco los taparía.
+    if own_icon(apk, density).is_some() || !apk.icon_is_modern(density) {
         return apk.icon_image_for_density(density);
     }
     let Some(dir) = cache_dir else {
@@ -85,6 +86,31 @@ pub fn legacy_icon(apk: &Apk, density: f32, cache_dir: Option<&Path>, apk_path: 
         }
     }
     Some(icon)
+}
+
+/// Icono de ASTEROID para las apps del sistema de Android 17: dibujo con
+/// transparencia, que el inicio pone sobre su plato redondo. Las de
+/// versiones antiguas conservan el suyo. Sale de `asteroid-apps/iconos`.
+pub(crate) fn own_icon(apk: &Apk, density: f32) -> Option<asteroid_vm::gui::GuiImage> {
+    use asteroid_vm::profile::ApiProfile;
+    let m = &apk.manifest;
+    if ApiProfile::for_app(m.min_sdk, m.target_sdk) != ApiProfile::Android17 { return None; }
+    macro_rules! art { ($name:literal) => { &include_bytes!(concat!("../assets/iconos/", $name, ".png"))[..] } }
+    let png = match m.package.as_str() {
+        "com.android.settings" => art!("ajustes"),
+        "com.android.documentsui" => art!("archivos"),
+        "com.android.calendar" => art!("calendario"),
+        "com.android.camera2" => art!("camara"),
+        "com.android.contacts" => art!("contactos"),
+        "com.android.gallery3d" => art!("galeria"),
+        "com.android.messaging" => art!("mensajes"),
+        "com.android.deskclock" => art!("reloj"),
+        "com.android.dialer" => art!("telefono"),
+        _ => return None,
+    };
+    let img = asteroid_vm::png::decode_png(png).ok()?;
+    let side = (48.0 * density).round().max(1.0) as usize;
+    Some(asteroid_vm::gui::GuiImage { width: img.width, height: img.height, pixels: img.pixels, nine_patch: false, shape: None }.resized(side, side))
 }
 
 /// Coloca la app en su espacio antes de registrarla (ver vm::spaces).
@@ -341,4 +367,25 @@ pub fn has_web_engine(path: &Path) -> bool {
     // El motor pesa cientos de MB: los APK pequeños no hace falta abrirlos.
     if file.metadata().map_or(true, |m| m.len() < 40 << 20) { return false; }
     Apk::open_path(path).is_ok_and(|a| a.manifest.application_meta.iter().any(|(n, _)| n == asteroid_vm::web17::ENGINE_META))
+}
+
+#[cfg(test)]
+mod icon_tests {
+    #[test]
+    fn own_icons_have_no_background() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/iconos");
+        let mut seen = 0;
+        for file in std::fs::read_dir(dir).unwrap().flatten() {
+            let img = asteroid_vm::png::decode_png(&std::fs::read(file.path()).unwrap()).unwrap();
+            assert_eq!((img.width, img.height), (192, 192), "{:?}", file.path());
+            let solid = img.pixels.iter().filter(|p| **p >> 24 == 255).count();
+            // Vacíos a 1/16 del borde: si no, el inicio los tomaría por llenos y los recortaría.
+            for at in [0, 12 * 192 + 96, 179 * 192 + 96, 96 * 192 + 12, 96 * 192 + 179] {
+                assert!(img.pixels[at] >> 24 < 60, "{:?} en {at}", file.path());
+            }
+            assert!(solid > 192 * 192 / 8, "{:?}: {solid}", file.path());
+            seen += 1;
+        }
+        assert_eq!(seen, 9);
+    }
 }

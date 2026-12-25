@@ -17,12 +17,15 @@ the status bar, the lock screen and `TelephonyManager`). Bench programs: `tools/
 ## Calls and sound
 
 - Voice is QMI service 9. Indication `0x2E` carries the call list (TLV 1) and numbers (TLV 0x10); `0x2F`
-  asks for the same. Answer is `0x21`, end is `0x20`, both with the call id in TLV 1.
+  asks for the same. `0x20` dials, `0x21` ends and `0x22` answers; the last two take the call id in TLV 1. (v86 had them off by one.)
 - The network moves the phone from LTE to UMTS for the call and back afterwards (CSFB). There is no VoLTE.
 - `vm/src/phone.rs` holds the call; `Vm::call_tick` opens `CallActivity` (lock screen app) over everything.
 - `sound.rs` talks to ALSA directly. This M11 has none of the external amplifiers its device tree lists:
   the speaker is `SPK` on the PMIC codec, reached through `PRI_MI2S_RX` (see `mixer_paths_mtp.xml`).
 - Call audio does not pass through us: open and start `pcmC0D34` (VoiceMMode1) in both directions and keep it open.
+  Its period must be 2048 to 4096 bytes. Without the vendor's ACDB calibration the DSP refuses the default echo
+  canceller (`Set topology commit failed`), so set `Voice Topology Disable` = {1, 0x11C05000} before every call.
+  Mute and gain controls return EPERM until the session is running.
 
 ## Rules that must not be broken
 

@@ -437,6 +437,9 @@ pub(super) fn start() {
 
 // ---- Llamadas ----
 
+// 0x20 es MARCAR: no confundirla.
+const HANG_UP: u16 = 0x21;
+const ANSWER: u16 = 0x22;
 const CALLS: u16 = 0x2f;
 const CALLS_CHANGED: u16 = 0x2e;
 
@@ -502,9 +505,9 @@ fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
             bus.send(&to, &encode(REQUEST, 1, CALLS, &[]))?;
         }
         for order in orders.try_iter() {
-            let (id, call) = match order { Order::Answer(c) => (0x21, c), Order::HangUp(c) => (0x20, c) };
+            let (id, call) = match order { Order::Answer(c) => (ANSWER, c), Order::HangUp(c) => (HANG_UP, c) };
             bus.send(&to, &encode(REQUEST, 2, id, &[(1, &[call])]))?;
-            say(if id == 0x21 { "coger" } else { "colgar" });
+            say(if id == ANSWER { "coger" } else { "colgar" });
         }
         if last == Some(CallState::Ringing) && buzzed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
             buzzed = Some(Instant::now());
@@ -514,7 +517,7 @@ fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
         let (n, _) = bus.receive(&mut buf)?;
         let msg = &buf[..n];
         if n < HEADER { continue; }
-        if msg[0] == RESPONSE && matches!(u16_at(msg, 3), Some(0x20 | 0x21)) && !accepted(msg) {
+        if msg[0] == RESPONSE && matches!(u16_at(msg, 3), Some(ANSWER | HANG_UP)) && !accepted(msg) {
             say(&format!("orden rechazada: {:?}", field(msg, RESULT).and_then(|r| u16_at(r, 2))));
         }
         let Some(call) = current_call(msg) else { continue };

@@ -18,3 +18,6 @@ Para recompilar una hacen falta el SDK de Android (plataforma 37) y un JDK:
 Sin argumentos sustituye el APK de la tabla; con una ruta, lo deja allí.
 El del bloqueo va dentro del ejecutable, así que después hay que recompilar
 `apk-run`. El del launcher se lee como fichero.
+
+`iconos` no es una app: son los iconos de las apps del sistema. `iconos/genera.py` les quita el fondo y los deja en
+`crates/apk/assets/iconos`.

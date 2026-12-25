@@ -216,6 +216,9 @@ fn play(stop: &AtomicBool) -> io::Result<()> {
 
 // ---- Voz de la llamada ----
 
+/// Número con que el controlador conoce la llamada (VoiceMMode1).
+const CALL: i64 = 0x11c0_5000;
+
 /// La llamada, conectada al auricular y al micrófono hasta soltarla.
 /// Los flujos se cierran antes que el camino.
 pub(super) struct Voice { _streams: [File; 2], _path: Path }
@@ -223,12 +226,16 @@ pub(super) struct Voice { _streams: [File; 2], _path: Path }
 impl Voice {
     pub(super) fn start() -> io::Result<Voice> {
         let path = Path::open(EARPIECE)?;
-        // Sin silenciar y a buen volumen; -1 es «cualquier llamada».
-        for (name, v) in [("Voice Tx Mute", Numbers(&[0, -1, 500])), ("Voice Rx Device Mute", Numbers(&[0, -1, 20])), ("Voice Rx Gain", Numbers(&[4, -1, 20]))] {
+        // Sin las calibraciones del fabricante el DSP rechaza su cancelador de eco: se pide sin él.
+        // El controlador lo olvida al colgar, así que hay que repetirlo en cada llamada.
+        if let Err(e) = set(&path.control, "Voice Topology Disable", &Numbers(&[1, CALL])) { say(&format!("sin filtro: {e}")); }
+        // El controlador solo admite trozos de 2048 a 4096 bytes.
+        let streams = [stream("pcmC0D34p", 1, 8000, 1024, 2)?, stream("pcmC0D34c", 1, 8000, 1024, 2)?];
+        for s in &streams { call(s, START, std::ptr::null_mut())?; }
+        // Los mandos de la llamada solo se admiten con ella ya abierta.
+        for (name, v) in [("Voice Tx Mute", Numbers(&[0, CALL, 500])), ("Voice Rx Device Mute", Numbers(&[0, CALL, 20])), ("Voice Rx Gain", Numbers(&[4, CALL, 20]))] {
             if let Err(e) = set(&path.control, name, &v) { say(&format!("{name}: {e}")); }
         }
-        let streams = [stream("pcmC0D34p", 1, 8000, 160, 2)?, stream("pcmC0D34c", 1, 8000, 160, 2)?];
-        for s in &streams { call(s, START, std::ptr::null_mut())?; }
         Ok(Voice { _streams: streams, _path: path })
     }
 }
