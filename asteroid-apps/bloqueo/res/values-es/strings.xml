@@ -19,4 +19,9 @@
     <string name="call_active">En llamada · %s</string>
     <string name="call_answer">Coger</string>
     <string name="call_hang_up">Colgar</string>
+    <string name="call_held">En espera · %s</string>
+    <string name="call_mute">Silenciar</string>
+    <string name="call_keypad">Teclado</string>
+    <string name="call_speaker">Altavoz</string>
+    <string name="call_hold">Retener</string>
 </resources>

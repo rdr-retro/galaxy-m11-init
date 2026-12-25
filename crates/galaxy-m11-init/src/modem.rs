@@ -440,7 +440,8 @@ pub(super) fn start() {
 // 0x20 es MARCAR: no confundirla.
 const HANG_UP: u16 = 0x21;
 const ANSWER: u16 = 0x22;
-/// Con 8, termina todas.
+const TONE: u16 = 0x28;
+/// Con 8 termina todas; con 3 retiene la que habla o recupera la retenida.
 const MANAGE: u16 = 0x31;
 const CALLS: u16 = 0x2f;
 const CALLS_CHANGED: u16 = 0x2e;
@@ -455,7 +456,8 @@ fn current_call(msg: &[u8]) -> Option<Option<Call>> {
     let (count, list) = list.split_first()?;
     let found = list.chunks_exact(7).take((*count).into()).find_map(|c| match c[1] {
         2 => Some((c[0], CallState::Ringing)),
-        3 | 6 => Some((c[0], CallState::Talking)),
+        3 => Some((c[0], CallState::Talking)),
+        6 => Some((c[0], CallState::Held)),
         _ => None,
     });
     Some(found.map(|(id, state)| Call { id, state, number: numbers.and_then(|n| number(n, id)) }))
@@ -507,9 +509,23 @@ fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
             bus.send(&to, &encode(REQUEST, 1, CALLS, &[]))?;
         }
         for order in orders.try_iter() {
-            let (id, call) = match order { Order::Answer(c) => (ANSWER, c), Order::HangUp(c) => (HANG_UP, c) };
-            bus.send(&to, &encode(REQUEST, 2, id, &[(1, &[call])]))?;
-            say(&format!("{} la llamada {call}", if id == ANSWER { "coger" } else { "colgar" }));
+            // Las teclas no se apuntan: pueden ser una clave.
+            let (id, body, what) = match order {
+                Order::Answer(c) => (ANSWER, vec![c], "coger"),
+                Order::HangUp(c) => (HANG_UP, vec![c], "colgar"),
+                Order::Hold(_) => (MANAGE, vec![3], "retener o recuperar"),
+                Order::Tone(c, key) => (TONE, vec![c, 1, key], "tecla"),
+                Order::Mute(on) => {
+                    if let Some(Err(e)) = voice.as_ref().map(|v: &crate::sound::Voice| v.mute(on)) { say(&format!("silenciar: {e}")); }
+                    continue;
+                }
+                Order::Speaker(on) => {
+                    if let Some(Err(e)) = voice.as_mut().map(|v: &mut crate::sound::Voice| v.speaker(on)) { say(&format!("altavoz: {e}")); }
+                    continue;
+                }
+            };
+            bus.send(&to, &encode(REQUEST, 2, id, &[(1, &body)]))?;
+            say(what);
         }
         if last == Some(CallState::Ringing) && buzzed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
             buzzed = Some(Instant::now());
@@ -519,7 +535,7 @@ fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
         let (n, _) = bus.receive(&mut buf)?;
         let msg = &buf[..n];
         if n < HEADER { continue; }
-        if let (RESPONSE, Some(order @ (ANSWER | HANG_UP | MANAGE))) = (msg[0], u16_at(msg, 3)) {
+        if let (RESPONSE, Some(order @ (ANSWER | HANG_UP | MANAGE | TONE))) = (msg[0], u16_at(msg, 3)) {
             if !accepted(msg) {
                 say(&format!("orden {order:#x} rechazada: {:?}", field(msg, RESULT).and_then(|r| u16_at(r, 2))));
                 if order == HANG_UP { bus.send(&to, &encode(REQUEST, 3, MANAGE, &[(1, &[8])]))?; }
@@ -528,13 +544,15 @@ fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
         let Some(call) = current_call(msg) else { continue };
         let state = call.as_ref().map(|c| c.state);
         if state != last {
-            say(&format!("llamada: {}", match state { Some(CallState::Ringing) => "entrante", Some(CallState::Talking) => "en curso", None => "terminada" }));
+            say(&format!("llamada: {}", match state { Some(CallState::Ringing) => "entrante", Some(CallState::Talking) => "en curso", Some(CallState::Held) => "retenida", None => "terminada" }));
             if last == Some(CallState::Ringing) { vibrate(0); }
-            // Primero se suelta lo que sonaba: comparten la tarjeta.
-            (tune, voice) = (None, None);
+            // Primero se suelta lo que sonaba: comparten la tarjeta. Retenida,
+            // la voz sigue abierta: conserva el silencio y el altavoz.
+            tune = None;
+            if !matches!(state, Some(CallState::Talking | CallState::Held)) { voice = None; }
             match state {
                 Some(CallState::Ringing) if phone::ringer() == 2 => tune = Some(crate::sound::Ringing::start()),
-                Some(CallState::Talking) => match crate::sound::Voice::start() {
+                Some(CallState::Talking) if voice.is_none() => match crate::sound::Voice::start() {
                     Ok(v) => { say("voz conectada"); voice = Some(v); }
                     Err(e) => say(&format!("sin voz: {e}")),
                 },

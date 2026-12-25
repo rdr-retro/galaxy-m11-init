@@ -26,6 +26,9 @@ the status bar, the lock screen and `TelephonyManager`). Bench programs: `tools/
   Its period must be 2048 to 4096 bytes. Without the vendor's ACDB calibration the DSP refuses the default echo
   canceller (`Set topology commit failed`), so set `Voice Topology Disable` = {1, 0x11C05000} before every call.
   These voice controls are write-only: reading them returns EPERM, which must be ignored.
+- In-call controls: the call screen uses `AudioManager` (`setParameters("call_hold=1")`, `"call_tone=<key>"` for what has
+  no public API). DTMF is `0x28` (TLV 1: call id, length, digits); hold/resume is `0x31` with 3; end all is `0x31` with 8.
+  Never log the digits. Hands-free uses `SPK` and the top microphone (`INP3` through `ADC2`).
 
 ## Rules that must not be broken
 

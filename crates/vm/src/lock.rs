@@ -45,6 +45,11 @@ impl Vm {
         self.lock_app.as_ref().is_some_and(|l| self.activity_stack.iter().any(|r| r.handle == l.handle))
     }
 
+    /// La pantalla de bloqueo se ha rehecho: ahora es `new`.
+    pub(crate) fn lock_app_remade(&mut self, old: u32, new: u32) {
+        if let Some(l) = self.lock_app.as_mut().filter(|l| l.handle == old) { l.handle = new; }
+    }
+
     /// Abre la app de bloqueo. `false` si no está o falló.
     pub(crate) fn open_lock_app(&mut self) -> bool {
         if self.lock_app_shown() { return true; }
@@ -103,8 +108,9 @@ impl Vm {
         if now == self.call_seen { return false; }
         let before = std::mem::replace(&mut self.call_seen, now);
         let Ok(intent) = self.intent_with_action(PHONE_STATE) else { return false };
-        let state = match now { None => "IDLE", Some((_, CallState::Ringing)) => "RINGING", Some((_, CallState::Talking)) => "OFFHOOK" };
+        let state = match now { None => "IDLE", Some((_, CallState::Ringing)) => "RINGING", Some((_, CallState::Talking | CallState::Held)) => "OFFHOOK" };
         self.put_text(intent, "state", state);
+        if matches!(now, Some((_, CallState::Held))) { self.put_text(intent, "asteroid.held", "1"); }
         if let (Some(c), true) = (&call, before.map(|b| b.0) != now.map(|n| n.0)) {
             if let Some(number) = &c.number { self.put_text(intent, "incoming_number", number); }
             return self.open_call_screen(intent);
@@ -179,6 +185,34 @@ impl Vm {
             "isInCall" => Some(Ok(Outcome::ReturnInt(phone::call().is_some() as i32))),
             _ => None,
         }
+    }
+
+    /// Micrófono, altavoz, espera y teclado durante la llamada. Las apps leen
+    /// el estado; cambiarlo, solo la pantalla de llamada.
+    pub(crate) fn call_audio(&mut self, name: &str, args: &[u32]) -> Option<Outcome> {
+        let on = args.get(1).copied().unwrap_or(0) != 0;
+        match name {
+            "isMicrophoneMute" => return Some(Outcome::ReturnInt(phone::muted() as i32)),
+            "isSpeakerphoneOn" => return Some(Outcome::ReturnInt(phone::speaker() as i32)),
+            "setMicrophoneMute" | "setSpeakerphoneOn" | "setParameters" => {}
+            _ => return None,
+        }
+        if self.package_name.as_deref() == Some(LOCK_PACKAGE) {
+            match name {
+                "setMicrophoneMute" => phone::set_muted(on),
+                "setSpeakerphoneOn" => phone::set_speaker(on),
+                _ => {
+                    let text = args.get(1).and_then(|h| self.string_value(*h)).unwrap_or_default().to_string();
+                    let Some(c) = phone::call() else { return Some(Outcome::ReturnVoid) };
+                    match text.split_once('=') {
+                        Some(("call_hold", _)) if c.state != CallState::Ringing => { phone::send(Order::Hold(c.id)); }
+                        Some(("call_tone", key)) => if let [k @ (b'0'..=b'9' | b'*' | b'#')] = key.as_bytes() { phone::send(Order::Tone(c.id, *k)); },
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some(Outcome::ReturnVoid)
     }
 
     /// Recoge un desbloqueo: devuelve lo tapado y abre lo que esperaba.

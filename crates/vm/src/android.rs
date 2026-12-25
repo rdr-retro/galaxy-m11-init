@@ -7457,6 +7457,7 @@ impl Vm {
             nm("setSpeakerphoneOn", "(Z)V"),
             nm("isMicrophoneMute", "()Z"),
             nm("setMicrophoneMute", "(Z)V"),
+            nm("setParameters", "(Ljava/lang/String;)V"),
             nm("requestAudioFocus", "(Landroid/media/AudioManager$OnAudioFocusChangeListener;II)I"),
             nm("registerMediaButtonEventReceiver", "(Landroid/content/ComponentName;)V"),
             nm("unregisterMediaButtonEventReceiver", "(Landroid/content/ComponentName;)V"),
@@ -13282,6 +13283,8 @@ impl Vm {
             self.set_obj_field(act, ACT, "mIntent", "Landroid/content/Intent;", intent);
             self.set_obj_field(act, ACT, "a2:caller", STR, caller);
             if let Some(top) = self.activity_stack.last_mut() { (top.handle, top.night) = (act, gui::lock_dark()); }
+            // Si es el bloqueo, sigue siéndolo: sin esto, cambiar el tema desbloqueaba.
+            self.lock_app_remade(old, act);
             let bundle = self.first_saved_state()?;
             for (step, state) in [("onCreate", bundle), ("onStart", 0), ("onResume", 0)] {
                 if self.later_finishes.contains(&act) { break; }
@@ -14361,7 +14364,7 @@ impl Vm {
                 "getNetworkType" | "getDataNetworkType" => Ok(Outcome::ReturnInt(crate::phone::state().network_type())),
                 "getCallState" => Ok(Outcome::ReturnInt(crate::phone::call().map_or(0, |c| match c.state {
                     crate::phone::CallState::Ringing => 1,
-                    crate::phone::CallState::Talking => 2,
+                    crate::phone::CallState::Talking | crate::phone::CallState::Held => 2,
                 }))),
                 "isNetworkRoaming" => Ok(Outcome::ReturnInt(crate::phone::state().roaming as i32)),
                 "createForSubscriptionId" | "createForPhoneAccountHandle" => Ok(Outcome::ReturnObject(recv)),
@@ -14458,6 +14461,7 @@ impl Vm {
                 _ => Ok(Outcome::ReturnVoid),
             }),
             "Landroid/media/AudioManager;" => Some(match name {
+                _ if let Some(done) = self.call_audio(name, args) => Ok(done),
                 "getStreamVolume" => {
                     let stream = args.get(1).copied().unwrap_or(3) as i32;
                     let vol = self.services.audio_volumes.get(&stream).copied().unwrap_or(7);

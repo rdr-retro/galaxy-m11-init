@@ -19,4 +19,9 @@
     <string name="call_active">In call · %s</string>
     <string name="call_answer">Answer</string>
     <string name="call_hang_up">Hang up</string>
+    <string name="call_held">On hold · %s</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_keypad">Keypad</string>
+    <string name="call_speaker">Speaker</string>
+    <string name="call_hold">Hold</string>
 </resources>

@@ -482,12 +482,18 @@ impl ModernText {
 impl Drop for ModernText { fn drop(&mut self) { set_modern(self.0); } }
 
 /// Barra de estado encima de la app de bloqueo: el fondo de pantalla sigue
-/// por detrás, con los iconos de Android 17.
-pub fn draw_lock_bar(fb: &mut Framebuffer, state: &StatusBarState, dark: bool) {
+/// por detrás, con los iconos de Android 17. Si la ventana pide un color
+/// opaco (`setStatusBarColor`), va ese.
+pub fn draw_lock_bar(fb: &mut Framebuffer, state: &StatusBarState, dark: bool, color: u32) {
     let _text = ModernText::on();
     let (w, bar_h) = (fb.width as i32, status_bar_h());
     let mut wall = Vec::new();
-    if fb.recorded() {
+    let solid = color >> 24 == 0xff;
+    let luma = ((color >> 16 & 255) * 299 + (color >> 8 & 255) * 587 + (color & 255) * 114) / 1000;
+    let dark = if solid { luma < 150 } else { dark };
+    if solid {
+        // Lo tapa entero.
+    } else if fb.recorded() {
         let mut wall = wallpaper_screen(fb.width, fb.height, true, 0);
         wall.settle();
         fb.begin_layer();
@@ -498,7 +504,7 @@ pub fn draw_lock_bar(fb: &mut Framebuffer, state: &StatusBarState, dark: bool) {
         fb.pixels[..n].copy_from_slice(&wall[..n]);
     }
     // El mismo velo que pone la app (res/values*/colors.xml, scrim).
-    fb.fill_rect(0, 0, w, bar_h, if dark { 0x8000_0000 } else { 0x8cff_ffff });
+    fb.fill_rect(0, 0, w, bar_h, if solid { color } else if dark { 0x8000_0000 } else { 0x8cff_ffff });
     let ink = if dark { DARK.text } else { LIGHT.text };
     let size = sp(14.0);
     draw_text(fb, (0, 0, w, bar_h), dp(16.0), (bar_h - line_height(size)) / 2, &host_clock().0, size, true, ink);

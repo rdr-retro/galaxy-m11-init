@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 const W: usize = 720;
 const H: usize = 1560;
 
+/// El tema y la llamada son del equipo entero: las pruebas van de una en una.
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn home() -> Vm {
     let apk = Apk::open(include_bytes!("../assets/bloqueo.apk")).expect("apk de bloqueo");
     assert_eq!(apk.manifest.package, LOCK_PACKAGE);
@@ -41,6 +44,7 @@ fn drag(vm: &mut Vm, from: i32, to: i32, release: bool) {
 
 #[test]
 fn the_app_locks_unlocks_and_silences() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut vm = home();
     vm.set_lock_dark(false);
     vm.lock_screen();
@@ -81,6 +85,7 @@ fn the_app_locks_unlocks_and_silences() {
 
 #[test]
 fn a_call_opens_over_anything_and_goes_away() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     use asteroid_vm::phone::{self, Call, CallState, Order};
     let orders = phone::offer();
     let ring = |id, state| phone::set_call(Some(Call { id, state, number: Some("600000000".into()) }));
@@ -112,12 +117,34 @@ fn a_call_opens_over_anything_and_goes_away() {
     ring(2, CallState::Talking);
     assert!(!vm.call_tick());
     run_for(&mut vm, 600);
-    drag(&mut vm, 60, 600, true);
-    assert_eq!(orders.try_iter().count(), 0, "ya no hay pestaña de coger");
-    drag(&mut vm, 660, 120, true);
-    assert_eq!(orders.try_iter().collect::<Vec<_>>(), [Order::HangUp(2)]);
+    let tap = |vm: &mut Vm, x, y| {
+        vm.keyguard_touch(0, x, y);
+        run_for(vm, 60);
+        vm.keyguard_touch(2, x, y);
+        run_for(vm, 500);
+        orders.try_iter().collect::<Vec<_>>()
+    };
+    // Botones, de izquierda a derecha: silenciar, teclado, altavoz y retener.
+    assert_eq!(tap(&mut vm, 108, 1190), [Order::Mute(true)]);
+    assert_eq!(tap(&mut vm, 108, 1190), [Order::Mute(false)]);
+    assert_eq!(tap(&mut vm, 444, 1190), [Order::Speaker(true)]);
+    assert_eq!(tap(&mut vm, 612, 1190), [Order::Hold(2)]);
+    // Retenida sigue siendo la misma llamada.
+    ring(2, CallState::Held);
+    assert!(!vm.call_tick() && on_call(&vm));
+    // El teclado: 5 y almohadilla, al centro y abajo a la derecha.
+    assert_eq!(tap(&mut vm, 276, 1190), []);
+    assert_eq!(tap(&mut vm, 360, 736), [Order::Tone(2, b'5')]);
+    assert_eq!(tap(&mut vm, 560, 1024), [Order::Tone(2, b'#')]);
+    // Aunque cambie el tema a media llamada, al colgar sigue bloqueado.
+    vm.set_lock_dark(!gui::lock_dark());
+    // Fondo mate y opaco también bajo la barra de estado, y el teclado sin cortar.
+    let shot = vm.render_gui(W, H).unwrap();
+    let back = shot.pixels[100 * W + 10];
+    assert_eq!(shot.pixels[4 * W + 300], back);
+    assert_eq!(tap(&mut vm, 360, 1424), [Order::HangUp(2)]);
     phone::set_call(None);
     vm.call_tick();
     run_for(&mut vm, 300);
-    assert!(vm.is_locked() && !on_call(&vm));
+    assert!(vm.is_locked() && !on_call(&vm), "{} {:?} {:#?}", vm.is_locked(), vm.foreground_activity(), vm.framework_log_tail(14));
 }

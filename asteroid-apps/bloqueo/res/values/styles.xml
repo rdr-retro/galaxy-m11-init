@@ -25,7 +25,7 @@
     </style>
     <style name="TextAppearance.Caller" parent="TextAppearance.Body">
         <item name="android:textSize">40sp</item>
-        <item name="android:textColor">@color/clock</item>
+        <item name="android:textColor">@color/on_call</item>
     </style>
     <style name="TextAppearance.SlidingTabNormal" parent="TextAppearance.Body">
         <item name="android:fontFamily">sans-serif-medium</item>

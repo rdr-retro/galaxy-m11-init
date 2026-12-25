@@ -5890,7 +5890,8 @@ pub fn layout(node: &mut ViewNode, x: i32, y: i32, w: i32, h: i32) {
         let mut match_count = 0i32;
         for child in node.children.iter().filter(|c| c.visibility != 8) {
             if child.weight > 0.0 {
-                // Weighted: sized from leftover below.
+                // Weighted: sized from leftover below; the margins of all come out first.
+                fixed += child.margin[0] + child.margin[2];
             } else if child.layout_width == MATCH_PARENT && total_weight == 0.0 {
                 match_count += 1;
                 fixed += child.margin[0] + child.margin[2];
@@ -5937,9 +5938,7 @@ pub fn layout(node: &mut ViewNode, x: i32, y: i32, w: i32, h: i32) {
                 };
             }
             if child.weight > 0.0 && total_weight > 0.0 {
-                cw = (((leftover - child.margin[0] - child.margin[2]) as f32)
-                    * child.weight
-                    / total_weight) as i32;
+                cw = (leftover as f32 * child.weight / total_weight) as i32;
                 if modern() && child.layout_height == WRAP_CONTENT && !holds_list(child) {
                     ch = child_size(child, cw, ih).1;
                 }
@@ -6500,7 +6499,8 @@ fn draw_node_body(fb: &mut Framebuffer, node: &ViewNode, clip: (i32, i32, i32, i
     }
     if modern() {
         // Un fondo con forma no se vela: el rectángulo asomaría por las esquinas.
-        if node.pressed && node.widget.is_none() && !has_bg_img { fill_clipped(fb, clip, x, y, w, h, 0x1f00_0000); }
+        // Quien se pinta a sí mismo ya enseña que está pulsado.
+        if node.pressed && node.widget.is_none() && !has_bg_img && !node.custom_on_draw { fill_clipped(fb, clip, x, y, w, h, 0x1f00_0000); }
     } else if (node.pressed || node.selected) && has_state_bg && resolved_bg.is_none() && resolved_bg_img.is_none() {
         fill_clipped(fb, clip, x, y, w, h, 0x66ff_8800);
     }

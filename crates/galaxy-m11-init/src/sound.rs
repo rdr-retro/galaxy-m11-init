@@ -77,9 +77,23 @@ const SPEAKER: Route = &[
     ("SPK", Name("Switch"), Name("ZERO")),
 ];
 
-const EARPIECE: Route = &[
+/// La llamada, unida a los conectores del códec.
+const LINE: Route = &[
     ("PRI_MI2S_RX_Voice Mixer VoiceMMode1", Number(1), Number(0)),
     ("VoiceMMode1_Tx Mixer TERT_MI2S_TX_MMode1", Number(1), Number(0)),
+];
+
+/// Altavoz y micrófono de arriba.
+const HANDS_FREE: Route = &[
+    ("RX3 Digital Volume", Number(84), Number(84)),
+    ("RX3 MIX1 INP1", Name("RX1"), Name("ZERO")),
+    ("SPK", Name("Switch"), Name("ZERO")),
+    ("ADC3 Volume", Number(6), Number(4)),
+    ("ADC2 MUX", Name("INP3"), Name("ZERO")),
+    ("DEC1 MUX", Name("ADC2"), Name("ZERO")),
+];
+
+const EARPIECE: Route = &[
     ("RX1 MIX1 INP1", Name("RX1"), Name("ZERO")),
     ("RDAC2 MUX", Name("RX1"), Name("ZERO")),
     ("RX1 Digital Volume", Number(84), Number(84)),
@@ -223,11 +237,12 @@ const CALL: i64 = 0x11c0_5000;
 
 /// La llamada, conectada al auricular y al micrófono hasta soltarla.
 /// Los flujos se cierran antes que el camino.
-pub(super) struct Voice { _streams: [File; 2], _path: Path }
+pub(super) struct Voice { _streams: [File; 2], ends: Option<Path>, line: Path }
 
 impl Voice {
     pub(super) fn start() -> io::Result<Voice> {
-        let path = Path::open(EARPIECE)?;
+        let path = Path::open(LINE)?;
+        let ends = Some(Path::open(EARPIECE)?);
         // Sin las calibraciones del fabricante el DSP rechaza su cancelador de eco: se pide sin él.
         // El controlador lo olvida al colgar, así que hay que repetirlo en cada llamada.
         if let Err(e) = set(&path.control, "Voice Topology Disable", &Numbers(&[1, CALL])) { say(&format!("sin filtro: {e}")); }
@@ -238,7 +253,19 @@ impl Voice {
         for (name, v) in [("Voice Tx Mute", Numbers(&[0, CALL, 500])), ("Voice Rx Device Mute", Numbers(&[0, CALL, 20])), ("Voice Rx Gain", Numbers(&[4, CALL, 20]))] {
             if let Err(e) = set(&path.control, name, &v) { say(&format!("{name}: {e}")); }
         }
-        Ok(Voice { _streams: streams, _path: path })
+        Ok(Voice { _streams: streams, ends, line: path })
+    }
+
+    pub(super) fn mute(&self, on: bool) -> io::Result<()> {
+        set(&self.line.control, "Voice Tx Mute", if on { &Numbers(&[1, CALL, 20]) } else { &Numbers(&[0, CALL, 20]) })
+    }
+
+    /// Entre el auricular y el altavoz, sin cortar la llamada.
+    pub(super) fn speaker(&mut self, on: bool) -> io::Result<()> {
+        // Antes se cierra el otro: comparten mandos.
+        self.ends = None;
+        self.ends = Some(Path::open(if on { HANDS_FREE } else { EARPIECE })?);
+        Ok(())
     }
 }
 

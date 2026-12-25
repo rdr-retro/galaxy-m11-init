@@ -90,7 +90,7 @@ impl State {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CallState { Ringing, Talking }
+pub enum CallState { Ringing, Talking, Held }
 
 /// Sin `Debug` a propósito: lleva un número de teléfono.
 #[derive(Clone, PartialEq, Eq)]
@@ -102,14 +102,42 @@ pub struct Call {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Order { Answer(u8), HangUp(u8) }
+pub enum Order {
+    Answer(u8),
+    HangUp(u8),
+    /// Retiene la llamada o la recupera: es la misma orden.
+    Hold(u8),
+    /// Tono del teclado: la llamada y la tecla (`0`-`9`, `*`, `#`).
+    Tone(u8, u8),
+    Mute(bool),
+    Speaker(bool),
+}
+
+/// Micrófono silenciado y altavoz puesto. Cada llamada empieza sin ellos.
+static MUTED: AtomicBool = AtomicBool::new(false);
+static SPEAKER: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn muted() -> bool { MUTED.load(Relaxed) }
+pub(crate) fn speaker() -> bool { SPEAKER.load(Relaxed) }
+
+/// Solo cambia lo que quien maneja el teléfono ha recibido.
+pub(crate) fn set_muted(on: bool) { if call().is_some() && send(Order::Mute(on)) { MUTED.store(on, Relaxed); } }
+pub(crate) fn set_speaker(on: bool) { if call().is_some() && send(Order::Speaker(on)) { SPEAKER.store(on, Relaxed); } }
+
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 static CALL: Mutex<Option<Call>> = Mutex::new(None);
 static ORDERS: Mutex<Option<Sender<Order>>> = Mutex::new(None);
 
 pub fn call() -> Option<Call> { CALL.lock().unwrap_or_else(|e| e.into_inner()).clone() }
 
-pub fn set_call(call: Option<Call>) { *CALL.lock().unwrap_or_else(|e| e.into_inner()) = call; }
+pub fn set_call(call: Option<Call>) {
+    if call.is_none() {
+        MUTED.store(false, Relaxed);
+        SPEAKER.store(false, Relaxed);
+    }
+    *CALL.lock().unwrap_or_else(|e| e.into_inner()) = call;
+}
 
 /// `AudioManager.RINGER_MODE_*`: 0 en silencio, 1 vibrar, 2 normal.
 static RINGER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(2);

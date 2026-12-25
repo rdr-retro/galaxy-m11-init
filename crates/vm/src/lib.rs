@@ -3772,7 +3772,8 @@ impl Vm {
             gui::draw_nav_bar(&mut fb, self.nav_press.map(|(b, _, _)| b));
         }
         if locked {
-            gui::draw_lock_bar(&mut fb, &status_state, gui::lock_dark());
+            let color = if self.window_object == 0 { 0 } else { self.obj_field(self.window_object, "Landroid/view/Window;", "a2:statusBarColor", "I") };
+            gui::draw_lock_bar(&mut fb, &status_state, gui::lock_dark(), color);
         }
         gui::apply_brightness(&mut fb);
         // ---- System animations (Android 2) ----
@@ -4435,12 +4436,16 @@ impl Vm {
         let is_edit = class.contains("EditText") || class.contains("AutoComplete");
         self.focused_view = if is_edit { hit.view } else { 0 };
         self.keyboard_open = is_edit;
+        // Quien pinta su propio `onDraw` ya enseña que está pulsado.
+        let paints = self.find_method_declaring(&class, "onDraw", "(Landroid/graphics/Canvas;)V")
+            .is_some_and(|(_, m)| matches!(m.kind, object::MethodKind::Code { .. }));
         if let Some(root) = self.content_view.as_mut() {
-            fn set_pressed(node: &mut gui::ViewNode, handle: u32) {
+            fn set_pressed(node: &mut gui::ViewNode, handle: u32, paints: bool) {
                 node.pressed = handle != 0 && node.handle == handle;
-                for child in &mut node.children { set_pressed(child, handle); }
+                if node.pressed && paints { node.custom_on_draw = true; }
+                for child in &mut node.children { set_pressed(child, handle, paints); }
             }
-            set_pressed(root, hit.view);
+            set_pressed(root, hit.view, paints);
         }
         if let Some(root) = self.content_view.as_mut() {
             fn set_focus(node: &mut gui::ViewNode, handle: u32) {
