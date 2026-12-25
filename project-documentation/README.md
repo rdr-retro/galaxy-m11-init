@@ -26,6 +26,7 @@ framework, so there is no Android underneath. It runs as:
 5. [Over-the-air updates](05-ota-updates.md): proven on a phone (v65 to v66).
 6. [Known problems and lessons](06-known-problems.md).
 7. [Camera](07-camera.md): engine, camera2 layer, photos.
+8. [Modem and SIM](08-modem.md): power-on, QMI services, read-only partition rule.
 
 Older material, in Spanish: `docs/` (one `galaxy-m11-vNN-pasos.md` per ROM,
 `asteroid-bridge.md`, `native.md`, `perfiles-api.md`) and `PORTING.md`.

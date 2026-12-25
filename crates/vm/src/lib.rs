@@ -253,6 +253,7 @@ mod api17;
 mod lock;
 pub mod pool;
 pub mod record;
+pub mod phone;
 pub mod wifi;
 mod wifi17;
 pub mod update;

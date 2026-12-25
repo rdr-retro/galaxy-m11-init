@@ -283,8 +283,7 @@ pub(super) fn draw_wifi(fb: &mut Framebuffer, x: f32, y: f32, width: f32, level:
 fn draw_lock_status(fb: &mut Framebuffer, state: &StatusBarState, ink: u32) {
     let (w, bar_h) = (fb.width as i32, status_bar_h());
     let size = sp(14.0);
-    // El port no tiene radio: ni operador ni barras encendidas.
-    draw_text(fb, (0, 0, w, bar_h), dp(16.0), (bar_h - line_height(size)) / 2, "Sin servicio", size, false, ink);
+    draw_text(fb, (0, 0, w, bar_h), dp(16.0), (bar_h - line_height(size)) / 2, crate::phone::state().label(), size, false, ink);
     draw_status_icons(fb, state, ink);
 }
 
@@ -346,7 +345,8 @@ pub(super) fn draw_status_icons(fb: &mut Framebuffer, state: &StatusBarState, in
         right -= dp(15.0) + dp(6.0);
     } else {
         let (mw, mh) = (dp(16.0) as f32, dp(12.0) as f32);
-        let bars = MOBILE_BARS.map(|d| (d, dim));
+        let lit = crate::phone::state().bars() as usize;
+        let bars: [_; 4] = std::array::from_fn(|i| (MOBILE_BARS[i], if i < lit { ink } else { dim }));
         draw_vector(fb, &bars, 16.0, 12.0, (right as f32 - mw, mid - mh / 2.0, mw, mh), false);
         right -= dp(16.0) + dp(6.0);
     }
@@ -409,6 +409,7 @@ fn layer_key(state: &StatusBarState, cards: &[LockCard], dark: bool, hint: bool,
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (width, height, density().to_bits(), dark, hint, host_clock(), qs_state().airplane, qs_state().battery_saver).hash(&mut h);
     (state.battery_percent, state.charging, state.battery_unknown, state.signal_level, state.wifi_level).hash(&mut h);
+    crate::phone::state().label().hash(&mut h);
     for c in cards {
         (&c.item.app_label, &c.item.title, &c.item.text, &c.item.when_label, c.icon.as_ref().map(|i| i.width)).hash(&mut h);
     }

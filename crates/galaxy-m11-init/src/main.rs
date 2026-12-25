@@ -46,6 +46,7 @@ mod audio;
 mod bench;
 mod dhcp;
 mod gpu;
+mod modem;
 mod station;
 mod trial;
 mod wifi;
@@ -59,7 +60,7 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "84" } }
+macro_rules! version { () => { "85" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
@@ -3102,9 +3103,10 @@ fn run_launcher(mut fb: Framebuffer) {
             ota::beat();
             let now_battery = read_battery();
             let wifi_level = asteroid_vm::wifi::level();
-            if vm.status_bar_state().wifi_level != wifi_level {
-                let state = vm.status_bar_state();
-                vm.set_status_bar_state(asteroid_vm::gui::StatusBarState { wifi_level, ..state });
+            let signal_level = asteroid_vm::phone::state().bars();
+            let state = vm.status_bar_state();
+            if (state.wifi_level, state.signal_level) != (wifi_level, signal_level) {
+                vm.set_status_bar_state(asteroid_vm::gui::StatusBarState { wifi_level, signal_level, ..state });
             }
             if battery_state != Some(now_battery) {
                 battery_state = Some(now_battery);

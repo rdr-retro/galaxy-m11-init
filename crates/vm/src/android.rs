@@ -14353,8 +14353,13 @@ impl Vm {
                 _ => Ok(Outcome::ReturnInt(0)),
             }),
             "Landroid/telephony/TelephonyManager;" => Some(match name {
-                // No SIM/telephony hardware in the port: declared.
-                "getSimState" => Ok(Outcome::ReturnInt(1)), // SIM_STATE_ABSENT
+                "getSimState" => Ok(Outcome::ReturnInt(crate::phone::state().sim.android())),
+                "getNetworkOperatorName" => {
+                    let phone = crate::phone::state();
+                    Ok(Outcome::ReturnObject(self.alloc_string(if phone.registered { &phone.operator } else { "" })))
+                }
+                "getNetworkType" | "getDataNetworkType" => Ok(Outcome::ReturnInt(crate::phone::state().network_type())),
+                "isNetworkRoaming" => Ok(Outcome::ReturnInt(crate::phone::state().roaming as i32)),
                 "createForSubscriptionId" | "createForPhoneAccountHandle" => Ok(Outcome::ReturnObject(recv)),
                 "getPhoneType" => Ok(Outcome::ReturnInt(0)), // PHONE_TYPE_NONE
                 // Lo que lanza Android en un aparato sin telefonía.

@@ -322,6 +322,7 @@ pub(super) fn start() {
     if crate::wifi::system_inside("/system") { logf(&mut out, "/system colocado en su sitio".into()); }
     std::thread::Builder::new().name("gpu".into()).spawn(crate::gpu::start).ok();
     std::thread::Builder::new().name("camara".into()).spawn(crate::camera::start).ok();
+    std::thread::Builder::new().name("modem".into()).spawn(crate::modem::start).ok();
     // Inventario exacto encontrado en ESTE vendor (no de internet).
     for dir in ["/vendor/bin/hw", "/vendor/bin", "/system/bin"] {
         for p in find(dir, "camera") {

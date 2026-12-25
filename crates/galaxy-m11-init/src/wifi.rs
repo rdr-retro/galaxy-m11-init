@@ -20,7 +20,7 @@ fn numbers(dev: &Path) -> Option<(u32, u32)> {
     Some((a.parse().ok()?, b.parse().ok()?))
 }
 
-fn node(path: &str, kind: libc::mode_t, dev: &Path) -> io::Result<()> {
+pub(super) fn node(path: &str, kind: libc::mode_t, dev: &Path) -> io::Result<()> {
     if Path::new(path).exists() { return Ok(()); }
     let (major, minor) = numbers(dev).ok_or_else(|| io::Error::other(format!("no está {}", dev.display())))?;
     if unsafe { libc::mknod(crate::cstr(path).as_ptr(), kind | 0o600, libc::makedev(major as _, minor as _)) } != 0 {
@@ -30,13 +30,13 @@ fn node(path: &str, kind: libc::mode_t, dev: &Path) -> io::Result<()> {
 }
 
 /// Carpeta en sysfs de la partición con ese nombre exacto.
-fn partition(blocks: &Path, name: &str) -> Option<PathBuf> {
+pub(super) fn partition(blocks: &Path, name: &str) -> Option<PathBuf> {
     let wanted = format!("PARTNAME={name}");
     fs::read_dir(blocks).ok()?.flatten().map(|e| e.path())
         .find(|p| fs::read_to_string(p.join("uevent")).is_ok_and(|s| s.lines().any(|l| l.trim() == wanted)))
 }
 
-fn mount_ro(name: &str, target: &str, fstype: &str, options: &str) -> io::Result<()> {
+pub(super) fn mount_ro(name: &str, target: &str, fstype: &str, options: &str) -> io::Result<()> {
     if crate::is_mounted(target) { return Ok(()); }
     let dir = partition(Path::new("/sys/class/block"), name).ok_or_else(|| io::Error::other("no existe la partición"))?;
     let device = format!("/dev/block-{name}");

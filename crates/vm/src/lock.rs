@@ -11,6 +11,7 @@ pub const LOCK_PACKAGE: &str = "es.raul.asteroid.bloqueo";
 const INTENT: &str = "Landroid/content/Intent;";
 const MOTION: &str = "Landroid/view/MotionEvent;";
 const BATTERY: &str = "android.intent.action.BATTERY_CHANGED";
+const SIM_STATE: &str = "android.intent.action.SIM_STATE_CHANGED";
 
 /// La app de bloqueo en pantalla y lo que tapó.
 pub(crate) struct LockApp {
@@ -24,6 +25,7 @@ pub(crate) struct LockApp {
     /// Último minuto y estado de batería anunciados.
     minute: u64,
     battery: (u8, bool, bool),
+    phone: (crate::phone::Sim, bool, String),
 }
 
 /// Actividad que otra app quiso abrir con la pantalla bloqueada.
@@ -58,6 +60,7 @@ impl Vm {
             keyboard: std::mem::take(&mut self.keyboard_open),
             focused: self.focused_view,
             minute: minute_now(),
+            phone: crate::phone::state().notice(),
             battery: self.lock_battery(),
         };
         let context = self.activity_stack.last().map_or(0, |r| r.handle);
@@ -184,6 +187,9 @@ impl Vm {
         let Some(l) = self.lock_app.as_mut() else { return };
         let (new_minute, new_battery) = (l.minute != minute, l.battery != battery);
         (l.minute, l.battery) = (minute, battery);
+        let phone = crate::phone::state().notice();
+        let new_phone = l.phone != phone;
+        l.phone = phone;
         let context = l.handle;
         if new_minute {
             if let Ok(intent) = self.intent_with_action("android.intent.action.TIME_TICK") {
@@ -192,6 +198,9 @@ impl Vm {
         }
         if new_battery {
             if let Ok(intent) = self.battery_intent() { self.tell_lock_app(intent, BATTERY, context); }
+        }
+        if new_phone {
+            if let Ok(intent) = self.intent_with_action(SIM_STATE) { self.tell_lock_app(intent, SIM_STATE, context); }
         }
     }
 
