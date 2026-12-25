@@ -9,7 +9,7 @@
 //! registro no se escribe nada que identifique a la persona, la tarjeta o el
 //! operador.
 use crate::wifi::{mount_ro, node, partition};
-use asteroid_vm::phone::{self, Radio, Sim};
+use asteroid_vm::phone::{self, Call, CallState, Order, Radio, Sim};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
@@ -314,6 +314,7 @@ fn disk_service() -> io::Result<()> {
 
 const DMS: u32 = 2;
 const NAS: u32 = 3;
+const VOICE: u32 = 9;
 const UIM: u32 = 11;
 
 const ONLINE: u8 = 0;
@@ -345,6 +346,27 @@ fn card(msg: &[u8]) -> Sim {
         Some(seen)
     }
     field(msg, 0x10).and_then(parse).unwrap_or(Sim::Unknown)
+}
+
+/// Nombre del operador que da la tarjeta o, si no, la red (`Get PLMN Name`).
+/// El de `Get Serving System` llega a veces comprimido en 7 bits.
+fn operator(msg: &[u8]) -> Option<String> {
+    fn text(encoding: u8, data: &[u8]) -> Option<String> {
+        let text = match encoding {
+            0 => String::from_utf8_lossy(data).into_owned(),
+            1 => String::from_utf16_lossy(&data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+            _ => return None,
+        };
+        let text = text.trim();
+        (!text.is_empty() && text.chars().all(|c| !c.is_control() && c != char::REPLACEMENT_CHARACTER)).then(|| text.to_string())
+    }
+    let data = field(msg, 0x10)?;
+    // Del proveedor (codificación, longitud), corto y largo (con dos bytes más).
+    let (spn, rest) = data.get(2..)?.split_at_checked((*data.get(1)?).into())?;
+    let short_encoding = *rest.first()?;
+    let (short, rest) = rest.get(4..)?.split_at_checked((*rest.get(3)?).into())?;
+    let long = rest.get(4..)?.get(..usize::from(*rest.get(3)?))?;
+    text(data[0], spn).or_else(|| text(rest[0], long)).or_else(|| text(short_encoding, short))
 }
 
 /// Red en la que está (`Get Serving System`): registrado, itinerancia y nombre.
@@ -386,6 +408,7 @@ pub(super) fn start() {
     }
     say(&format!("encendido en {} ms", started.elapsed().as_millis()));
     phone::set(phone::State { sim: Sim::Unknown, ..phone::State::default() });
+    std::thread::Builder::new().name("llamadas".into()).spawn(calls).ok();
     let mut trial = Some(trial);
     let mut last = None;
     loop {
@@ -396,7 +419,10 @@ pub(super) fn start() {
         }
         let mut now = phone::State { sim: ask(UIM, 0x2f, &[]).map_or(Sim::Unknown, |m| card(&m)), ..phone::State::default() };
         if let Some(m) = ask(NAS, 0x24, &[]) { (now.registered, now.roaming, now.operator, now.radio) = network(&m); }
-        if now.registered { now.signal = ask(NAS, 0x4f, &[]).and_then(|m| signal(&m, now.radio)); }
+        if now.registered {
+            if let Some(name) = ask(NAS, 0x44, &[]).and_then(|m| operator(&m)) { now.operator = name; }
+            now.signal = ask(NAS, 0x4f, &[]).and_then(|m| signal(&m, now.radio));
+        }
         let summary = (now.sim, now.registered, now.radio);
         if last != Some(summary) {
             last = Some(summary);
@@ -406,6 +432,109 @@ pub(super) fn start() {
         phone::set(now);
         if settled || started.elapsed() > Duration::from_secs(60) { if let Some(t) = trial.take() { t.passed(); } }
         std::thread::sleep(Duration::from_secs(if settled { 5 } else { 2 }));
+    }
+}
+
+// ---- Llamadas ----
+
+const CALLS: u16 = 0x2f;
+const CALLS_CHANGED: u16 = 0x2e;
+
+/// La llamada que hay que enseñar. `None` si el mensaje no trae la lista.
+fn current_call(msg: &[u8]) -> Option<Option<Call>> {
+    let (list, numbers) = match (msg[0], u16_at(msg, 3)?) {
+        (4, CALLS_CHANGED) => (field(msg, 1)?, field(msg, 0x10)),
+        (RESPONSE, CALLS) => match field(msg, 0x10) { Some(l) => (l, field(msg, 0x11)), None => return Some(None) },
+        _ => return None,
+    };
+    let (count, list) = list.split_first()?;
+    let found = list.chunks_exact(7).take((*count).into()).find_map(|c| match c[1] {
+        2 => Some((c[0], CallState::Ringing)),
+        3 | 6 => Some((c[0], CallState::Talking)),
+        _ => None,
+    });
+    Some(found.map(|(id, state)| Call { id, state, number: numbers.and_then(|n| number(n, id)) }))
+}
+
+/// Número de quien llama: (llamada, si se puede enseñar, longitud, cifras).
+fn number(list: &[u8], call: u8) -> Option<String> {
+    let (count, mut rest) = list.split_first()?;
+    for _ in 0..*count {
+        let [id, shown, len, tail @ ..] = rest else { return None };
+        let digits = tail.get(..usize::from(*len))?;
+        if *id == call {
+            let ok = *shown == 0 && !digits.is_empty() && digits.iter().all(|d| d.is_ascii_digit() || b"+*#".contains(d));
+            return ok.then(|| String::from_utf8_lossy(digits).into_owned());
+        }
+        rest = &tail[digits.len()..];
+    }
+    None
+}
+
+/// Con 0, para.
+fn vibrate(ms: u32) {
+    let dir = Path::new("/sys/class/leds/vibrator");
+    let _ = fs::write(dir.join("duration"), ms.to_string());
+    let _ = fs::write(dir.join("activate"), if ms > 0 { "1" } else { "0" });
+}
+
+fn calls() {
+    let orders = phone::offer();
+    loop {
+        if let Err(e) = listen(&orders) { say(&format!("llamadas: {e}")); }
+        phone::set_call(None);
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
+    let bus = Bus::open()?;
+    let to = bus.find(VOICE).ok_or_else(|| io::Error::other("el módem no las ofrece"))?;
+    let mut buf = vec![0; 8192];
+    let (mut last, mut asked, mut buzzed) = (None, None::<Instant>, None::<Instant>);
+    // Se sueltan solos si esto falla: ni el tono ni el micrófono se quedan abiertos.
+    let (mut tune, mut voice) = (None, None);
+    loop {
+        // Los avisos llegan solos; preguntar es por si se pierde alguno.
+        let pause = Duration::from_secs(if last.is_some() { 1 } else { 5 });
+        if asked.is_none_or(|t| t.elapsed() >= pause) {
+            asked = Some(Instant::now());
+            bus.send(&to, &encode(REQUEST, 1, CALLS, &[]))?;
+        }
+        for order in orders.try_iter() {
+            let (id, call) = match order { Order::Answer(c) => (0x21, c), Order::HangUp(c) => (0x20, c) };
+            bus.send(&to, &encode(REQUEST, 2, id, &[(1, &[call])]))?;
+            say(if id == 0x21 { "coger" } else { "colgar" });
+        }
+        if last == Some(CallState::Ringing) && buzzed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+            buzzed = Some(Instant::now());
+            if phone::ringer() > 0 { vibrate(1000); }
+        }
+        if !bus.wait(Duration::from_millis(if last.is_some() { 60 } else { 500 })) { continue; }
+        let (n, _) = bus.receive(&mut buf)?;
+        let msg = &buf[..n];
+        if n < HEADER { continue; }
+        if msg[0] == RESPONSE && matches!(u16_at(msg, 3), Some(0x20 | 0x21)) && !accepted(msg) {
+            say(&format!("orden rechazada: {:?}", field(msg, RESULT).and_then(|r| u16_at(r, 2))));
+        }
+        let Some(call) = current_call(msg) else { continue };
+        let state = call.as_ref().map(|c| c.state);
+        if state != last {
+            say(&format!("llamada: {}", match state { Some(CallState::Ringing) => "entrante", Some(CallState::Talking) => "en curso", None => "terminada" }));
+            if last == Some(CallState::Ringing) { vibrate(0); }
+            // Primero se suelta lo que sonaba: comparten la tarjeta.
+            (tune, voice) = (None, None);
+            match state {
+                Some(CallState::Ringing) if phone::ringer() == 2 => tune = Some(crate::sound::Ringing::start()),
+                Some(CallState::Talking) => match crate::sound::Voice::start() {
+                    Ok(v) => { say("voz conectada"); voice = Some(v); }
+                    Err(e) => say(&format!("sin voz: {e}")),
+                },
+                _ => {}
+            }
+            (last, buzzed) = (state, None);
+        }
+        phone::set_call(call);
     }
 }
 
@@ -474,6 +603,31 @@ mod tests {
             assert!(!accepted(&go(&mut mem, &bad)));
         }
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reads_calls_numbers_and_operator() {
+        let ring = |state: u8, shown: u8| {
+            let mut who = vec![1, 1, shown, 9];
+            who.extend(b"600000000");
+            encode(4, 0, CALLS_CHANGED, &[(1, &[1, 1, state, 0, 2, 3, 0, 0]), (0x10, &who)])
+        };
+        let call = |m: &[u8]| current_call(m).unwrap().map(|c| (c.id, c.state, c.number));
+        assert_eq!(call(&ring(2, 0)), Some((1, CallState::Ringing, Some("600000000".into()))));
+        assert_eq!(call(&ring(3, 1)), Some((1, CallState::Talking, None)), "número oculto");
+        assert_eq!(call(&ring(9, 0)), None);
+        assert_eq!(call(&encode(RESPONSE, 1, CALLS, &[(RESULT, &[0; 4])])), None, "sin llamadas");
+        assert!(current_call(&encode(4, 0, 0x32, &[])).is_none(), "otro aviso no cambia nada");
+        assert_eq!(number(&[1, 1, 0, 200, b'6'], 1), None, "cortado");
+
+        let name = |spn: &[u8]| {
+            let mut d = vec![0, spn.len() as u8];
+            d.extend(spn);
+            d.extend([0, 0, 0, 2, b'R', b'D', 1, 0, 0, 6, b'R', 0, 0xf3, 0, b'd', 0]);
+            operator(&encode(RESPONSE, 1, 0x44, &[(0x10, &d)]))
+        };
+        assert_eq!((name(b"Prueba"), name(b"")), (Some("Prueba".into()), Some("Ród".into())));
+        assert_eq!(operator(&encode(RESPONSE, 1, 0x44, &[(0x10, &[0, 9, b'x'])])), None);
     }
 
     #[test]

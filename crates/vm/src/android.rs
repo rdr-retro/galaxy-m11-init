@@ -14359,6 +14359,10 @@ impl Vm {
                     Ok(Outcome::ReturnObject(self.alloc_string(if phone.registered { &phone.operator } else { "" })))
                 }
                 "getNetworkType" | "getDataNetworkType" => Ok(Outcome::ReturnInt(crate::phone::state().network_type())),
+                "getCallState" => Ok(Outcome::ReturnInt(crate::phone::call().map_or(0, |c| match c.state {
+                    crate::phone::CallState::Ringing => 1,
+                    crate::phone::CallState::Talking => 2,
+                }))),
                 "isNetworkRoaming" => Ok(Outcome::ReturnInt(crate::phone::state().roaming as i32)),
                 "createForSubscriptionId" | "createForPhoneAccountHandle" => Ok(Outcome::ReturnObject(recv)),
                 "getPhoneType" => Ok(Outcome::ReturnInt(0)), // PHONE_TYPE_NONE
@@ -20428,6 +20432,7 @@ impl Vm {
         if self.api_profile == crate::profile::ApiProfile::Android17 {
             if let Some(r) = self.net_call(declaring, args, sig, name) { return r; }
             if let Some(r) = self.wifi_call(declaring, args, sig, name) { return r; }
+            if let Some(r) = self.telecom_call(declaring, name) { return r; }
             if let Some(r) = self.updates_call(declaring, name) { return r; }
             if let Some(r) = self.intent_xml_call(declaring, args, name) { return r; }
             if let Some(r) = self.sockets_call(declaring, args, sig, name) { return r; }
@@ -35537,6 +35542,8 @@ impl Vm {
         self.register_modern_text_graphics();
         self.register_modern_platform();
         self.register_sysapps();
+        // Antes: lo que siga sin definir recibe un valor vacío.
+        self.register_telecom();
         self.register_modern_auto_refs();
         self.register_netmon();
         self.register_wifi17();

@@ -78,3 +78,46 @@ fn the_app_locks_unlocks_and_silences() {
     assert_eq!((light.pixels[at], dark.pixels[at]), (0xffc5_e7ff, 0xff00_4c6c));
     assert!(gui::lock_dark());
 }
+
+#[test]
+fn a_call_opens_over_anything_and_goes_away() {
+    use asteroid_vm::phone::{self, Call, CallState, Order};
+    let orders = phone::offer();
+    let ring = |id, state| phone::set_call(Some(Call { id, state, number: Some("600000000".into()) }));
+    let on_call = |vm: &Vm| vm.foreground_activity() == Some("Les/raul/asteroid/bloqueo/CallActivity;");
+
+    // Con una app delante: sale, se rechaza y vuelve la app.
+    let mut vm = home();
+    assert!(!vm.call_tick());
+    ring(1, CallState::Ringing);
+    assert!(vm.call_tick() && !vm.call_tick(), "avisa una sola vez");
+    vm.render_gui(W, H).unwrap();
+    assert!(on_call(&vm) && vm.is_locked());
+    drag(&mut vm, 660, 120, true);
+    assert_eq!(orders.try_iter().collect::<Vec<_>>(), [Order::HangUp(1)]);
+    phone::set_call(None);
+    vm.call_tick();
+    run_for(&mut vm, 300);
+    assert!(!vm.is_locked(), "{:#?}", vm.framework_log_tail(12));
+    assert_eq!(vm.foreground_activity(), Some("Landroid/app/Activity;"));
+
+    // Bloqueado: se coge, ya solo queda colgar, y al acabar sigue bloqueado.
+    vm.lock_screen();
+    vm.render_gui(W, H).unwrap();
+    ring(2, CallState::Ringing);
+    assert!(vm.call_tick());
+    vm.render_gui(W, H).unwrap();
+    drag(&mut vm, 60, 600, true);
+    assert_eq!(orders.try_iter().collect::<Vec<_>>(), [Order::Answer(2)]);
+    ring(2, CallState::Talking);
+    assert!(!vm.call_tick());
+    run_for(&mut vm, 600);
+    drag(&mut vm, 60, 600, true);
+    assert_eq!(orders.try_iter().count(), 0, "ya no hay pestaña de coger");
+    drag(&mut vm, 660, 120, true);
+    assert_eq!(orders.try_iter().collect::<Vec<_>>(), [Order::HangUp(2)]);
+    phone::set_call(None);
+    vm.call_tick();
+    run_for(&mut vm, 300);
+    assert!(vm.is_locked() && !on_call(&vm));
+}

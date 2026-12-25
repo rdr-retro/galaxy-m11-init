@@ -14,4 +14,9 @@
     <string name="lockscreen_sound_off_label">Desactivar sonido</string>
     <string name="global_action_silent_mode_on_status">El sonido está desactivado</string>
     <string name="global_action_silent_mode_off_status">El sonido está activado</string>
+    <string name="call_incoming">Llamada entrante</string>
+    <string name="call_unknown">Número desconocido</string>
+    <string name="call_active">En llamada · %s</string>
+    <string name="call_answer">Coger</string>
+    <string name="call_hang_up">Colgar</string>
 </resources>

@@ -14,6 +14,16 @@ the status bar, the lock screen and `TelephonyManager`). Bench programs: `tools/
 4. DMS (2) `0x2E` sets the operating mode: 0 online, 1 low power (airplane mode).
 5. Poll UIM (11) `0x2F` card status, NAS (3) `0x24` serving system and `0x4F` signal info.
 
+## Calls and sound
+
+- Voice is QMI service 9. Indication `0x2E` carries the call list (TLV 1) and numbers (TLV 0x10); `0x2F`
+  asks for the same. Answer is `0x21`, end is `0x20`, both with the call id in TLV 1.
+- The network moves the phone from LTE to UMTS for the call and back afterwards (CSFB). There is no VoLTE.
+- `vm/src/phone.rs` holds the call; `Vm::call_tick` opens `CallActivity` (lock screen app) over everything.
+- `sound.rs` talks to ALSA directly. This M11 has none of the external amplifiers its device tree lists:
+  the speaker is `SPK` on the PMIC codec, reached through `PRI_MI2S_RX` (see `mixer_paths_mtp.xml`).
+- Call audio does not pass through us: open and start `pcmC0D34` (VoiceMMode1) in both directions and keep it open.
+
 ## Rules that must not be broken
 
 - `modemst1`, `modemst2`, `fsg` and `fsc` hold the IMEI and calibration. **Open them read-only.** Modem writes
@@ -23,4 +33,4 @@ the status bar, the lock screen and `TelephonyManager`). Bench programs: `tools/
 
 ## Not done yet
 
-SIM PIN entry, SMS (WMS), mobile data (WDS over `rmnet_ipa0`), voice calls with audio, incoming-call screen.
+SIM PIN entry, SMS (WMS), mobile data (WDS over `rmnet_ipa0`), outgoing calls, contact names.

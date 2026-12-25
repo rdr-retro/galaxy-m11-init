@@ -47,6 +47,7 @@ mod bench;
 mod dhcp;
 mod gpu;
 mod modem;
+mod sound;
 mod station;
 mod trial;
 mod wifi;
@@ -60,7 +61,7 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "85" } }
+macro_rules! version { () => { "86" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
@@ -3331,6 +3332,20 @@ fn run_launcher(mut fb: Framebuffer) {
                 log("power mantenido: menú de apagado");
             }
         }
+        // Llamada entrante: se enciende la pantalla y sale encima de todo.
+        if vm.call_tick() {
+            log("llamada: pantalla abierta");
+            if screen == Screen::Off {
+                wake_display();
+                if let Some(frame) = vm.render_gui(fb.width, fb.height) {
+                    fb.show(std::sync::Arc::new(frame));
+                    fb.flush();
+                }
+            }
+            screen = Screen::Locked;
+            press = None;
+            last_touch = std::time::Instant::now();
+        }
         // La app de bloqueo se cierra sola al acabar su animación, y también
         // se puede abrir desde el cajón de apps.
         if screen == Screen::Locked && !vm.is_locked() {
@@ -3861,6 +3876,13 @@ fn dry_run(script: &str) {
                 vm.open_power_menu();
                 spin(&mut vm, Duration::from_millis(400));
                 Ok(String::new())
+            }
+            // `llamada entrante|hablando|fin`, con un número inventado.
+            "llamada" => {
+                use asteroid_vm::phone::{set_call, Call, CallState};
+                let call = |state| Some(Call { id: 1, state, number: Some("600 000 000".into()) });
+                set_call(match words.get(1) { Some(&"entrante") => call(CallState::Ringing), Some(&"hablando") => call(CallState::Talking), _ => None });
+                Ok(format!("abierta={} bloqueado={}", vm.call_tick(), vm.is_locked()))
             }
             "bloquear" => {
                 vm.lock_screen();

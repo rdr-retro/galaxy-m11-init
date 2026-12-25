@@ -5,12 +5,16 @@
 //! no dejar que nada la tape, darle los toques y avisarla de la hora y la
 //! batería. Si falta o falla, queda la que dibuja `gui::keyguard`.
 use crate::object::{MethodKind, Outcome};
+use crate::phone::{self, CallState, Order};
 use crate::{gui, Vm};
 
 pub const LOCK_PACKAGE: &str = "es.raul.asteroid.bloqueo";
 const INTENT: &str = "Landroid/content/Intent;";
 const MOTION: &str = "Landroid/view/MotionEvent;";
 const BATTERY: &str = "android.intent.action.BATTERY_CHANGED";
+const PHONE_STATE: &str = "android.intent.action.PHONE_STATE";
+const CALL_SCREEN: &str = "Les/raul/asteroid/bloqueo/CallActivity;";
+const TELECOM: &str = "Landroid/telecom/TelecomManager;";
 const SIM_STATE: &str = "android.intent.action.SIM_STATE_CHANGED";
 
 /// La app de bloqueo en pantalla y lo que tapó.
@@ -44,14 +48,19 @@ impl Vm {
     /// Abre la app de bloqueo. `false` si no está o falló.
     pub(crate) fn open_lock_app(&mut self) -> bool {
         if self.lock_app_shown() { return true; }
+        let Some(class) = self.installed_packages.iter().find(|p| p.package == LOCK_PACKAGE).and_then(|p| p.launcher_activity.clone()) else {
+            return false;
+        };
+        let Ok(intent) = self.alloc_object(INTENT) else { return false };
+        self.open_over(&format!("L{};", class.replace('.', "/")), intent)
+    }
+
+    /// Pone una pantalla de la app de bloqueo encima de todo lo que haya.
+    fn open_over(&mut self, descriptor: &str, intent: u32) -> bool {
         self.sync_lock_app();
         if self.lock_app_broken || self.activity_stack.is_empty() || self.package_name.as_deref() == Some(LOCK_PACKAGE) {
             return false;
         }
-        let Some(class) = self.installed_packages.iter().find(|p| p.package == LOCK_PACKAGE).and_then(|p| p.launcher_activity.clone()) else {
-            return false;
-        };
-        let descriptor = format!("L{};", class.replace('.', "/"));
         let covered = LockApp {
             handle: 0,
             target: 0,
@@ -64,8 +73,7 @@ impl Vm {
             battery: self.lock_battery(),
         };
         let context = self.activity_stack.last().map_or(0, |r| r.handle);
-        let opened = self.alloc_object(INTENT)
-            .and_then(|intent| self.launch_activity(LOCK_PACKAGE, &descriptor, intent, context, -1));
+        let opened = self.launch_activity(LOCK_PACKAGE, descriptor, intent, context, -1);
         self.recent_tasks.retain(|r| r.package != LOCK_PACKAGE);
         self.lock_app = Some(covered);
         let handle = self.activity_stack.last().filter(|r| r.package == LOCK_PACKAGE).map_or(0, |r| r.handle);
@@ -84,6 +92,93 @@ impl Vm {
         self.last_foreground.clear();
         self.transition = None;
         true
+    }
+
+    /// Enseña la llamada que haya y avisa a su pantalla cuando cambia. Cierto
+    /// si acaba de aparecer: hay que encender el móvil.
+    pub fn call_tick(&mut self) -> bool {
+        phone::set_ringer(self.services.ringer_mode as i32);
+        let call = phone::call();
+        let now = call.as_ref().map(|c| (c.id, c.state));
+        if now == self.call_seen { return false; }
+        let before = std::mem::replace(&mut self.call_seen, now);
+        let Ok(intent) = self.intent_with_action(PHONE_STATE) else { return false };
+        let state = match now { None => "IDLE", Some((_, CallState::Ringing)) => "RINGING", Some((_, CallState::Talking)) => "OFFHOOK" };
+        self.put_text(intent, "state", state);
+        if let (Some(c), true) = (&call, before.map(|b| b.0) != now.map(|n| n.0)) {
+            if let Some(number) = &c.number { self.put_text(intent, "incoming_number", number); }
+            return self.open_call_screen(intent);
+        }
+        let context = self.lock_app.as_ref().map_or(0, |l| l.handle);
+        self.tell_lock_app(intent, PHONE_STATE, context);
+        self.sync_lock_app();
+        false
+    }
+
+    fn open_call_screen(&mut self, intent: u32) -> bool {
+        self.power_menu = false;
+        self.power_panel = None;
+        self.recents_open = false;
+        self.shade_open = false;
+        let shown = if self.lock_app_shown() {
+            let context = self.activity_stack.last().map_or(0, |r| r.handle);
+            let opened = self.launch_activity(LOCK_PACKAGE, CALL_SCREEN, intent, context, -1);
+            self.recent_tasks.retain(|r| r.package != LOCK_PACKAGE);
+            self.window_title.clear();
+            self.transition = None;
+            match opened {
+                Ok(_) => true,
+                Err(e) => {
+                    let why = self.describe_error(&e);
+                    self.log_framework(format!("pantalla de llamada: {why}"));
+                    false
+                }
+            }
+        } else {
+            self.open_over(CALL_SCREEN, intent)
+        };
+        self.force_render = true;
+        self.last_frame_fingerprint = None;
+        shown
+    }
+
+    fn put_text(&mut self, intent: u32, key: &str, value: &str) {
+        let (key, value) = (self.alloc_string(key), self.alloc_string(value));
+        let _ = self.call_instance(intent, "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", &[intent, key, value]);
+    }
+
+    pub(crate) fn register_telecom(&mut self) {
+        use crate::android::{cls, nm};
+        let info = self.classes.entry(TELECOM.into()).or_insert_with(|| cls(TELECOM, Some("Ljava/lang/Object;"), vec![], vec![]));
+        for (name, sig) in [("acceptRingingCall", "()V"), ("endCall", "()Z"), ("isInCall", "()Z")] {
+            info.methods.retain(|m| !(m.name == name && m.signature == sig));
+            info.methods.push(nm(name, sig));
+        }
+        // No son constantes de compilación: las apps las leen al ejecutarse.
+        const PHONE: &str = "Landroid/telephony/TelephonyManager;";
+        const STRING: &str = "Ljava/lang/String;";
+        for (name, value) in [("EXTRA_STATE_IDLE", "IDLE"), ("EXTRA_STATE_RINGING", "RINGING"), ("EXTRA_STATE_OFFHOOK", "OFFHOOK")] {
+            if let Some(info) = self.classes.get_mut(PHONE).filter(|i| !i.static_fields.iter().any(|f| f.name == name)) {
+                info.static_fields.push(crate::android::field(name, STRING));
+            }
+            let key = (PHONE.to_string(), name.to_string(), STRING.to_string());
+            if self.statics.contains_key(&key) { continue; }
+            let text = self.alloc_string(value);
+            self.statics.insert(key, text);
+        }
+    }
+
+    /// Coger y colgar: solo la pantalla de llamada del sistema.
+    pub(crate) fn telecom_call(&mut self, declaring: &str, name: &str) -> Option<Result<Outcome, crate::VmError>> {
+        if declaring != TELECOM { return None; }
+        let trusted = self.package_name.as_deref() == Some(LOCK_PACKAGE);
+        let order = |make: fn(u8) -> Order| trusted && phone::call().is_some_and(|c| phone::send(make(c.id)));
+        match name {
+            "acceptRingingCall" => { order(Order::Answer); Some(Ok(Outcome::ReturnVoid)) }
+            "endCall" => Some(Ok(Outcome::ReturnInt(order(Order::HangUp) as i32))),
+            "isInCall" => Some(Ok(Outcome::ReturnInt(phone::call().is_some() as i32))),
+            _ => None,
+        }
     }
 
     /// Recoge un desbloqueo: devuelve lo tapado y abre lo que esperaba.

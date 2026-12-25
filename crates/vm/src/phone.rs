@@ -3,6 +3,7 @@
 //! Sin módem, o en el PC, nadie la actualiza y todo dice «sin SIM».
 //!
 //! Aquí no hay ni IMEI, ni número, ni identificadores de la tarjeta.
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -86,6 +87,46 @@ impl State {
 
     /// Lo que las apps necesitan saber en cuanto cambia.
     pub(crate) fn notice(&self) -> (Sim, bool, String) { (self.sim, self.registered, self.operator.clone()) }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallState { Ringing, Talking }
+
+/// Sin `Debug` a propósito: lleva un número de teléfono.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Call {
+    pub id: u8,
+    pub state: CallState,
+    /// `None` si llega oculto.
+    pub number: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order { Answer(u8), HangUp(u8) }
+
+static CALL: Mutex<Option<Call>> = Mutex::new(None);
+static ORDERS: Mutex<Option<Sender<Order>>> = Mutex::new(None);
+
+pub fn call() -> Option<Call> { CALL.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+pub fn set_call(call: Option<Call>) { *CALL.lock().unwrap_or_else(|e| e.into_inner()) = call; }
+
+/// `AudioManager.RINGER_MODE_*`: 0 en silencio, 1 vibrar, 2 normal.
+static RINGER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(2);
+
+pub fn ringer() -> i32 { RINGER.load(std::sync::atomic::Ordering::Relaxed) }
+
+pub(crate) fn set_ringer(mode: i32) { RINGER.store(mode, std::sync::atomic::Ordering::Relaxed); }
+
+/// Hay teléfono: quien lo maneja recibe aquí las órdenes.
+pub fn offer() -> Receiver<Order> {
+    let (tx, rx) = channel();
+    *ORDERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    rx
+}
+
+pub(crate) fn send(order: Order) -> bool {
+    ORDERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|tx| tx.send(order).is_ok())
 }
 
 static STATE: Mutex<State> =

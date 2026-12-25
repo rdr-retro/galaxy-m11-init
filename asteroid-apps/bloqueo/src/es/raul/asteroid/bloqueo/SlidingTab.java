@@ -174,6 +174,7 @@ public class SlidingTab extends ViewGroup {
         private final ImageView tab;
         private final TextView text;
         private final ImageView target;
+        private boolean removed;
         private final int handleWidth;
         private final int handleHeight;
         private final int targetSize;
@@ -240,6 +241,7 @@ public class SlidingTab extends ViewGroup {
         }
 
         void hide() {
+            if (removed) return;
             boolean horiz = alignment == ALIGN_LEFT || alignment == ALIGN_RIGHT;
             int dx = horiz ? (alignment == ALIGN_LEFT ? alignment_value - tab.getRight()
                     : alignment_value - tab.getLeft()) : 0;
@@ -255,6 +257,7 @@ public class SlidingTab extends ViewGroup {
         }
 
         void show(boolean animate) {
+            if (removed) return;
             text.setVisibility(View.VISIBLE);
             tab.setVisibility(View.VISIBLE);
             //target.setVisibility(View.INVISIBLE);
@@ -289,6 +292,7 @@ public class SlidingTab extends ViewGroup {
 
         void reset(boolean animate) {
             setState(STATE_NORMAL);
+            if (removed) return;
             text.setVisibility(View.VISIBLE);
             text.setTextAppearance(R.style.TextAppearance_SlidingTabNormal);
             tab.setVisibility(View.VISIBLE);
@@ -509,7 +513,7 @@ public class SlidingTab extends ViewGroup {
 
         View leftHandle = mLeftSlider.tab;
         leftHandle.getHitRect(mTmpRect);
-        boolean leftHit = mTmpRect.contains((int) x, (int) y);
+        boolean leftHit = !mLeftSlider.removed && mTmpRect.contains((int) x, (int) y);
 
         View rightHandle = mRightSlider.tab;
         rightHandle.getHitRect(mTmpRect);
@@ -557,6 +561,15 @@ public class SlidingTab extends ViewGroup {
         if (!animate) {
             mAnimating = false;
         }
+    }
+
+    /** Deja solo la pestaña derecha. */
+    void removeLeftTab() {
+        reset(false);
+        mLeftSlider.removed = true;
+        mLeftSlider.tab.setVisibility(View.INVISIBLE);
+        mLeftSlider.text.setVisibility(View.INVISIBLE);
+        mLeftSlider.target.setVisibility(View.INVISIBLE);
     }
 
     @Override

@@ -971,6 +971,8 @@ pub struct Vm {
     /// La app de bloqueo mientras se ve (ver lock.rs).
     lock_app: Option<lock::LockApp>,
     lock_app_broken: bool,
+    /// Llamada que ya se ha enseñado.
+    call_seen: Option<(u8, phone::CallState)>,
     /// Vista del launcher que tiene el dedo, y si le falta saber el tema.
     home_target: u32,
     /// Vista que lleva el dedo arrastrado y las que tiene por encima.
@@ -1415,6 +1417,7 @@ impl Vm {
             keyguard_key: 0,
             lock_app: None,
             lock_app_broken: false,
+            call_seen: None,
             home_target: 0,
             drag_target: Default::default(),
             drag_kept: Default::default(),

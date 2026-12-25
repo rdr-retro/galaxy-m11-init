@@ -25,6 +25,11 @@ Lo que no es nuestro conserva su propia licencia, y la de arriba no la limita:
   - Fuentes de crates/vm/assets/fonts: ver el NOTICE de esa carpeta.
   - vendor/minifb: minifb 0.26.0, de Daniel Collin, con un parche nuestro en
     src/os/posix/x11.rs. MIT o Apache-2.0, ver los LICENSE de esa carpeta.
+
+  - asteroid-apps/bloqueo (gen/MorphGen.java, Morphs.java, MorphView.java):
+    figuras y tiempos de Material 3 (MaterialShapes, LoadingIndicator) y
+    datos generados con androidx.graphics:graphics-shapes. The Android Open
+    Source Project, Apache License 2.0; modificados.
   - crates/galaxy-m11-init/assets/wpa_supplicant: wpa_supplicant 2.11, de
     Jouni Malinen y colaboradores (BSD), enlazado con libnl 3.11 (LGPL-2.1).
     Licencias y cómo recompilarlo en tools/galaxy-m11/wpa.

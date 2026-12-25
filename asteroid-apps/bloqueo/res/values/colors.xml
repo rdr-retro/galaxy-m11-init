@@ -24,6 +24,14 @@
     <color name="battery_charging">#FF1ECB4F</color>
     <color name="battery_low">#FFD93025</color>
     <color name="battery_track">#59191C1E</color>
+    <!-- Coger y colgar: iguales de día y de noche. -->
+    <color name="answer">#FF1E8E3E</color>
+    <color name="answer_pressed">#FF19793A</color>
+    <color name="answer_active">#FF34A853</color>
+    <color name="reject">#FFD93025</color>
+    <color name="reject_pressed">#FFB3261E</color>
+    <color name="reject_active">#FFEA4335</color>
+    <color name="on_call">#FFFFFFFF</color>
     <color name="launcher_background">#FF004C6C</color>
     <bool name="light_bars">true</bool>
 </resources>
