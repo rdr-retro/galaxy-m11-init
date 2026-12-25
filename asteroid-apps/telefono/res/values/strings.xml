@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Teléfono</string>
+    <string name="keypad">Teclado</string>
+    <string name="recent">Recientes</string>
+    <string name="call">Llamar</string>
+    <string name="erase">Borrar</string>
+    <string name="no_sim">No hay tarjeta SIM</string>
+    <string name="no_service">Sin cobertura</string>
+    <string name="codes">Los códigos con * y # todavía no funcionan</string>
+    <string name="failed">No se ha podido llamar</string>
+    <string name="calling">Llamando…</string>
+    <string name="empty">Todavía no hay llamadas</string>
+    <string name="hidden">Número oculto</string>
+    <string name="missed">Perdida</string>
+    <string name="refused">Rechazada</string>
+    <string name="unanswered">Sin respuesta</string>
+    <string name="yesterday">Ayer</string>
+</resources>

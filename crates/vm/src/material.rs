@@ -30,7 +30,7 @@ pub struct Widget {
 /// La app que se ve tiene fondo oscuro: los controles usan sus colores claros.
 static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_dark(on: bool) { DARK.store(on, std::sync::atomic::Ordering::Relaxed) }
-fn dark() -> bool { DARK.load(std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn dark() -> bool { DARK.load(std::sync::atomic::Ordering::Relaxed) }
 
 /// Color de control de las apps que no dicen el suyo.
 const ACCENT: u32 = 0xff00_8577;

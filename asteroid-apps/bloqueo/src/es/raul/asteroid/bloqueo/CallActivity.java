@@ -40,7 +40,7 @@ public class CallActivity extends Activity implements SlidingTab.OnTriggerListen
     private SlidingTab mSelector;
     /** Cuándo se descolgó; 0 mientras suena. */
     private long mSince;
-    private boolean mHeld;
+    private boolean mHeld, mDialing;
     private AudioManager mAudio;
     private CallButton mMute, mKeys, mSpeaker, mHold;
     private String mName;
@@ -52,6 +52,7 @@ public class CallActivity extends Activity implements SlidingTab.OnTriggerListen
         @Override
         public void onReceive(Context context, Intent intent) {
             mHeld = intent.getStringExtra("asteroid.held") != null;
+            mDialing = intent.getStringExtra("asteroid.dialing") != null;
             show(intent.getStringExtra(TelephonyManager.EXTRA_STATE));
         }
     };
@@ -131,6 +132,7 @@ public class CallActivity extends Activity implements SlidingTab.OnTriggerListen
         buildKeypad();
         registerReceiver(mReceiver, new IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED),
                 Context.RECEIVER_NOT_EXPORTED);
+        mDialing = getIntent().getStringExtra("asteroid.dialing") != null;
         show(getIntent().getStringExtra(TelephonyManager.EXTRA_STATE));
     }
 
@@ -234,10 +236,15 @@ public class CallActivity extends Activity implements SlidingTab.OnTriggerListen
                 showTime();
                 return;
             }
-            mSince = SystemClock.elapsedRealtime();
             mSelector.setVisibility(View.GONE);
             findViewById(R.id.controls).setVisibility(View.VISIBLE);
             findViewById(R.id.end).setVisibility(View.VISIBLE);
+            if (mDialing) {
+                // La figura sigue moviéndose hasta que contesten.
+                mState.setText(R.string.call_dialing);
+                return;
+            }
+            mSince = SystemClock.elapsedRealtime();
             ((MorphView) findViewById(R.id.shape)).settle();
             mTick.run();
         }

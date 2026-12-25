@@ -10507,6 +10507,7 @@ impl Vm {
     /// empty cursor, logged.
     fn provider_query(&mut self, uri: &str, projection: &[String], selection: &str, sel_args: &[String], sort: &str) -> Result<u32, VmError> {
         if let Some(r) = self.photos_query(uri, projection, selection, sel_args, sort) { return r; }
+        if let Some(r) = self.call_log_query(uri, projection, selection, sel_args, sort) { return r; }
         if uri.starts_with("content://settings") {
             let table = if uri.contains("/secure") {
                 "secure"
@@ -12752,8 +12753,11 @@ impl Vm {
         }
         // Sin componente ni acción no encaja ninguna pantalla.
         if action.is_empty() && mime.is_empty() && self.api_profile == crate::ApiProfile::Android17 { return None; }
+        // Marcar es cosa de nuestra app de Teléfono, haya las que haya.
+        let dial = matches!(action.as_str(), "android.intent.action.DIAL" | "android.intent.action.CALL" | "android.intent.action.CALL_BUTTON");
         // Implicit: search registered runtimes' intent filters.
-        let packages = self.packages_by_space();
+        let mut packages = self.packages_by_space();
+        if dial { packages.sort_by_key(|p| p.as_str() != crate::DIALER_PACKAGE); }
         for pkg in packages {
             if !want_package.is_empty() && pkg != &want_package {
                 continue;
@@ -13866,6 +13870,7 @@ impl Vm {
             self.ndk_main_thread();
             if self.ndk_tick() { executed = true; }
         }
+        if self.toast_until.is_some_and(|(_, end)| poll_t >= end) { self.clear_toast(); executed = true; }
         if self.pump_frame_callbacks() { executed = true; }
         if !self.on_worker() && self.poll_camera() { executed = true; }
         self.profile("poll frame_callbacks", poll_t);
@@ -14364,7 +14369,7 @@ impl Vm {
                 "getNetworkType" | "getDataNetworkType" => Ok(Outcome::ReturnInt(crate::phone::state().network_type())),
                 "getCallState" => Ok(Outcome::ReturnInt(crate::phone::call().map_or(0, |c| match c.state {
                     crate::phone::CallState::Ringing => 1,
-                    crate::phone::CallState::Talking | crate::phone::CallState::Held => 2,
+                    _ => 2,
                 }))),
                 "isNetworkRoaming" => Ok(Outcome::ReturnInt(crate::phone::state().roaming as i32)),
                 "createForSubscriptionId" | "createForPhoneAccountHandle" => Ok(Outcome::ReturnObject(recv)),
@@ -20436,7 +20441,7 @@ impl Vm {
         if self.api_profile == crate::profile::ApiProfile::Android17 {
             if let Some(r) = self.net_call(declaring, args, sig, name) { return r; }
             if let Some(r) = self.wifi_call(declaring, args, sig, name) { return r; }
-            if let Some(r) = self.telecom_call(declaring, name) { return r; }
+            if let Some(r) = self.telecom_call(declaring, args, name) { return r; }
             if let Some(r) = self.updates_call(declaring, name) { return r; }
             if let Some(r) = self.intent_xml_call(declaring, args, name) { return r; }
             if let Some(r) = self.sockets_call(declaring, args, sig, name) { return r; }
@@ -24718,7 +24723,11 @@ impl Vm {
                 let text_handle = self.obj_field(recv, "Landroid/widget/Toast;", "mText", "Ljava/lang/CharSequence;");
                 let text = self.string_value(text_handle).unwrap_or("").to_string();
                 self.log_framework(format!("Toast.show(\"{text}\")"));
-                self.toast_text = Some(text);
+                // Los tiempos de Android: corto 2 s, largo 3,5 s.
+                let long = self.obj_field(recv, "Landroid/widget/Toast;", "mDuration", "I") == 1;
+                let time = std::time::Duration::from_millis(if long { 3500 } else { 2000 });
+                self.toast_text = (!text.is_empty()).then_some(text);
+                self.toast_until = Some((recv, std::time::Instant::now() + time));
                 Ok(Outcome::ReturnVoid)
             }
             ("cancel", "()V") => {
@@ -24739,7 +24748,8 @@ impl Vm {
                     }
                     self.eclair_dialog_message(recv, "dismiss");
                 }
-                self.toast_text = None;
+                // Cerrar un diálogo no quita el aviso de otro.
+                if self.toast_until.is_some_and(|(t, _)| t == recv) { self.clear_toast(); }
                 Ok(Outcome::ReturnVoid)
             }
             ("dismiss", "()V") => {
@@ -24757,7 +24767,6 @@ impl Vm {
                     self.eclair_dialog_message(recv, "dismiss");
                     self.log_framework("Dialog.dismiss: diálogo cerrado".into());
                 }
-                self.toast_text = None;
                 Ok(Outcome::ReturnVoid)
             }
             ("isShowing", _) => Ok(Outcome::ReturnInt(self.active_dialog.iter().chain(&self.hidden_dialogs).any(|d| d.handle == recv) as i32)),

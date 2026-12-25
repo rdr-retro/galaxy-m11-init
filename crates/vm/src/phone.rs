@@ -90,7 +90,7 @@ impl State {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CallState { Ringing, Talking, Held }
+pub enum CallState { Ringing, Dialing, Talking, Held }
 
 /// Sin `Debug` a propósito: lleva un número de teléfono.
 #[derive(Clone, PartialEq, Eq)]
@@ -101,8 +101,10 @@ pub struct Call {
     pub number: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Order {
+    /// Llama a un número: cifras y, si acaso, un `+` delante.
+    Dial(String),
     Answer(u8),
     HangUp(u8),
     /// Retiene la llamada o la recupera: es la misma orden.
@@ -125,6 +127,14 @@ pub(crate) fn set_muted(on: bool) { if call().is_some() && send(Order::Mute(on))
 pub(crate) fn set_speaker(on: bool) { if call().is_some() && send(Order::Speaker(on)) { SPEAKER.store(on, Relaxed); } }
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// El número tal como se marca. `None` si no es un teléfono: los códigos con
+/// `*` y `#` van por otro servicio del módem.
+pub(crate) fn dialable(text: &str) -> Option<String> {
+    let n: String = text.chars().filter(|c| !matches!(c, ' ' | '-' | '(' | ')' | '.' | '/')).collect();
+    let digits = n.strip_prefix('+').unwrap_or(&n);
+    ((1..=40).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())).then_some(n)
+}
 
 static CALL: Mutex<Option<Call>> = Mutex::new(None);
 static ORDERS: Mutex<Option<Sender<Order>>> = Mutex::new(None);
@@ -169,6 +179,13 @@ pub fn set(state: State) { *lock() = state; }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_telephone_numbers_are_dialled() {
+        assert_eq!(dialable("+34 600-000 000").as_deref(), Some("+34600000000"));
+        assert_eq!(dialable("112").as_deref(), Some("112"));
+        for bad in ["", "+", "*#06#", "*21*600000000#", "60a", "6+0", "6\n1"] { assert_eq!(dialable(bad), None, "{bad:?}"); }
+    }
 
     #[test]
     fn bars_follow_android_and_need_a_network() {

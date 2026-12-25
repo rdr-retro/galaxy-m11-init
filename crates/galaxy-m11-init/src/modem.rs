@@ -437,10 +437,12 @@ pub(super) fn start() {
 
 // ---- Llamadas ----
 
-// 0x20 es MARCAR: no confundirla.
+const DIAL: u16 = 0x20;
 const HANG_UP: u16 = 0x21;
 const ANSWER: u16 = 0x22;
-const TONE: u16 = 0x28;
+// 0x28, que manda varios de golpe, es solo de las redes CDMA.
+const TONE: u16 = 0x29;
+const TONE_END: u16 = 0x2a;
 /// Con 8 termina todas; con 3 retiene la que habla o recupera la retenida.
 const MANAGE: u16 = 0x31;
 const CALLS: u16 = 0x2f;
@@ -456,6 +458,8 @@ fn current_call(msg: &[u8]) -> Option<Option<Call>> {
     let (count, list) = list.split_first()?;
     let found = list.chunks_exact(7).take((*count).into()).find_map(|c| match c[1] {
         2 => Some((c[0], CallState::Ringing)),
+        // Iniciando, saliendo, preparando o sonando allí; solo si la hacemos nosotros.
+        1 | 4 | 5 | 10 if c[3] == 1 => Some((c[0], CallState::Dialing)),
         3 => Some((c[0], CallState::Talking)),
         6 => Some((c[0], CallState::Held)),
         _ => None,
@@ -501,7 +505,12 @@ fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
     let (mut last, mut asked, mut buzzed) = (None, None::<Instant>, None::<Instant>);
     // Se sueltan solos si esto falla: ni el tono ni el micrófono se quedan abiertos.
     let (mut tune, mut voice) = (None, None);
+    // A quién se llama, por si el módem no lo dice, y el tono que suena.
+    let (mut dialed, mut tone) = (None::<String>, None::<(Instant, u8)>);
     loop {
+        if let Some((_, c)) = tone.take_if(|(t, _)| t.elapsed() >= Duration::from_millis(200)) {
+            bus.send(&to, &encode(REQUEST, 4, TONE_END, &[(1, &[c])]))?;
+        }
         // Los avisos llegan solos; preguntar es por si se pierde alguno.
         let pause = Duration::from_secs(if last.is_some() { 1 } else { 5 });
         if asked.is_none_or(|t| t.elapsed() >= pause) {
@@ -514,7 +523,15 @@ fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
                 Order::Answer(c) => (ANSWER, vec![c], "coger"),
                 Order::HangUp(c) => (HANG_UP, vec![c], "colgar"),
                 Order::Hold(_) => (MANAGE, vec![3], "retener o recuperar"),
-                Order::Tone(c, key) => (TONE, vec![c, 1, key], "tecla"),
+                Order::Dial(number) => {
+                    dialed = Some(number.clone());
+                    (DIAL, number.into_bytes(), "llamar")
+                }
+                Order::Tone(c, key) => {
+                    // Uno detrás de otro: el anterior se corta antes.
+                    if let Some((_, c)) = tone.replace((Instant::now(), c)) { bus.send(&to, &encode(REQUEST, 4, TONE_END, &[(1, &[c])]))?; }
+                    (TONE, vec![c, key], "tecla")
+                }
                 Order::Mute(on) => {
                     if let Some(Err(e)) = voice.as_ref().map(|v: &crate::sound::Voice| v.mute(on)) { say(&format!("silenciar: {e}")); }
                     continue;
@@ -535,24 +552,30 @@ fn listen(orders: &std::sync::mpsc::Receiver<Order>) -> io::Result<()> {
         let (n, _) = bus.receive(&mut buf)?;
         let msg = &buf[..n];
         if n < HEADER { continue; }
-        if let (RESPONSE, Some(order @ (ANSWER | HANG_UP | MANAGE | TONE))) = (msg[0], u16_at(msg, 3)) {
+        if let (RESPONSE, Some(order @ (DIAL | ANSWER | HANG_UP | MANAGE | TONE))) = (msg[0], u16_at(msg, 3)) {
             if !accepted(msg) {
                 say(&format!("orden {order:#x} rechazada: {:?}", field(msg, RESULT).and_then(|r| u16_at(r, 2))));
                 if order == HANG_UP { bus.send(&to, &encode(REQUEST, 3, MANAGE, &[(1, &[8])]))?; }
             }
         }
-        let Some(call) = current_call(msg) else { continue };
+        let Some(mut call) = current_call(msg) else { continue };
+        match &mut call {
+            Some(c) if c.state != CallState::Ringing && c.number.is_none() => c.number.clone_from(&dialed),
+            None if last.is_some() => dialed = None,
+            _ => {}
+        }
         let state = call.as_ref().map(|c| c.state);
         if state != last {
-            say(&format!("llamada: {}", match state { Some(CallState::Ringing) => "entrante", Some(CallState::Talking) => "en curso", Some(CallState::Held) => "retenida", None => "terminada" }));
+            say(&format!("llamada: {}", match state { Some(CallState::Ringing) => "entrante", Some(CallState::Dialing) => "llamando", Some(CallState::Talking) => "en curso", Some(CallState::Held) => "retenida", None => "terminada" }));
             if last == Some(CallState::Ringing) { vibrate(0); }
             // Primero se suelta lo que sonaba: comparten la tarjeta. Retenida,
             // la voz sigue abierta: conserva el silencio y el altavoz.
             tune = None;
-            if !matches!(state, Some(CallState::Talking | CallState::Held)) { voice = None; }
+            if !matches!(state, Some(CallState::Dialing | CallState::Talking | CallState::Held)) { voice = None; }
             match state {
                 Some(CallState::Ringing) if phone::ringer() == 2 => tune = Some(crate::sound::Ringing::start()),
-                Some(CallState::Talking) if voice.is_none() => match crate::sound::Voice::start() {
+                // Al llamar, los pitidos los pone la red.
+                Some(CallState::Dialing | CallState::Talking) if voice.is_none() => match crate::sound::Voice::start() {
                     Ok(v) => { say("voz conectada"); voice = Some(v); }
                     Err(e) => say(&format!("sin voz: {e}")),
                 },
@@ -642,6 +665,9 @@ mod tests {
         assert_eq!(call(&ring(2, 0)), Some((1, CallState::Ringing, Some("600000000".into()))));
         assert_eq!(call(&ring(3, 1)), Some((1, CallState::Talking, None)), "número oculto");
         assert_eq!(call(&ring(9, 0)), None);
+        let out = |state: u8| encode(4, 0, CALLS_CHANGED, &[(1, &[1, 1, state, 0, 1, 3, 0, 0])]);
+        for state in [1, 4, 5, 10] { assert_eq!(call(&out(state)), Some((1, CallState::Dialing, None))); }
+        assert_eq!(call(&ring(10, 0)), None, "la que entra no se está marcando");
         assert_eq!(call(&encode(RESPONSE, 1, CALLS, &[(RESULT, &[0; 4])])), None, "sin llamadas");
         assert!(current_call(&encode(4, 0, 0x32, &[])).is_none(), "otro aviso no cambia nada");
         assert_eq!(number(&[1, 1, 0, 200, b'6'], 1), None, "cortado");

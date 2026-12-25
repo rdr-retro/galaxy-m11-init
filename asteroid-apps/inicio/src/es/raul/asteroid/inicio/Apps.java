@@ -23,6 +23,7 @@ class Apps {
     private static final int PROBE = 112;
     static final int MAX_PAGES = 5;
     private static final String LOCK = "es.raul.asteroid.bloqueo";
+    private static final String PHONE = "es.raul.asteroid.telefono", OLD_PHONE = "com.android.dialer";
 
     static class App {
         String label;
@@ -81,6 +82,8 @@ class Apps {
             final ResolveInfo info = found.get(i);
             final String pkg = info.activityInfo.packageName;
             if (pkg.equals(LOCK) || pkg.equals(mContext.getPackageName())) continue;
+            // El nuestro ocupa el sitio del que traía Android.
+            if (pkg.equals(OLD_PHONE) && now.contains(PHONE + "/")) continue;
             final App app = new App();
             app.info = info;
             app.component = new ComponentName(pkg, info.activityInfo.name);
@@ -140,6 +143,10 @@ class Apps {
             item.cell = Integer.parseInt(part[1]);
             item.component = part[2];
             item.app = find(item.component);
+            if (item.app == null && item.component.startsWith(OLD_PHONE + "/")) {
+                item.app = findPackage(PHONE);
+                if (item.app != null) item.component = item.app.component.flattenToString();
+            }
             // Lo desinstalado desaparece del inicio.
             if (item.app != null) items.add(item);
         }
@@ -147,7 +154,7 @@ class Apps {
 
     /** Primer arranque: lo de siempre a mano. */
     private void defaults(int rows) {
-        final String[] dock = {"com.android.dialer", "com.android.messaging", "com.whatsapp", "com.android.settings"};
+        final String[] dock = {findPackage(PHONE) != null ? PHONE : OLD_PHONE, "com.android.messaging", "com.whatsapp", "com.android.settings"};
         final String[] page = {"com.android.contacts", "com.android.calendar", "com.android.deskclock", "com.android.gallery3d",
                 "com.rdr.holo.market2", "com.android.documentsui", "com.estrongs.android.pop", "com.plhery.peekdeliverytracker"};
         int cell = 0;

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Phone</string>
+    <string name="keypad">Keypad</string>
+    <string name="recent">Recents</string>
+    <string name="call">Call</string>
+    <string name="erase">Delete</string>
+    <string name="no_sim">No SIM card</string>
+    <string name="no_service">No service</string>
+    <string name="codes">Codes with * and # do not work yet</string>
+    <string name="failed">Could not call</string>
+    <string name="calling">Calling…</string>
+    <string name="empty">No calls yet</string>
+    <string name="hidden">Hidden number</string>
+    <string name="missed">Missed</string>
+    <string name="refused">Declined</string>
+    <string name="unanswered">No answer</string>
+    <string name="yesterday">Yesterday</string>
+</resources>

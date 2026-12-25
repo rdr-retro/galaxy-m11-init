@@ -15,6 +15,7 @@
     <string name="global_action_silent_mode_on_status">Sound is OFF</string>
     <string name="global_action_silent_mode_off_status">Sound is ON</string>
     <string name="call_incoming">Incoming call</string>
+    <string name="call_dialing">Calling…</string>
     <string name="call_unknown">Unknown number</string>
     <string name="call_active">In call · %s</string>
     <string name="call_answer">Answer</string>

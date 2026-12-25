@@ -9,6 +9,8 @@ use crate::phone::{self, CallState, Order};
 use crate::{gui, Vm};
 
 pub const LOCK_PACKAGE: &str = "es.raul.asteroid.bloqueo";
+/// La app de Teléfono (asteroid-apps/telefono): la única que puede llamar.
+pub const DIALER_PACKAGE: &str = "es.raul.asteroid.telefono";
 const INTENT: &str = "Landroid/content/Intent;";
 const MOTION: &str = "Landroid/view/MotionEvent;";
 const BATTERY: &str = "android.intent.action.BATTERY_CHANGED";
@@ -107,9 +109,11 @@ impl Vm {
         let now = call.as_ref().map(|c| (c.id, c.state));
         if now == self.call_seen { return false; }
         let before = std::mem::replace(&mut self.call_seen, now);
+        self.note_call(call.as_ref());
         let Ok(intent) = self.intent_with_action(PHONE_STATE) else { return false };
-        let state = match now { None => "IDLE", Some((_, CallState::Ringing)) => "RINGING", Some((_, CallState::Talking | CallState::Held)) => "OFFHOOK" };
+        let state = match now { None => "IDLE", Some((_, CallState::Ringing)) => "RINGING", Some((_, CallState::Dialing | CallState::Talking | CallState::Held)) => "OFFHOOK" };
         self.put_text(intent, "state", state);
+        if matches!(now, Some((_, CallState::Dialing))) { self.put_text(intent, "asteroid.dialing", "1"); }
         if matches!(now, Some((_, CallState::Held))) { self.put_text(intent, "asteroid.held", "1"); }
         if let (Some(c), true) = (&call, before.map(|b| b.0) != now.map(|n| n.0)) {
             if let Some(number) = &c.number { self.put_text(intent, "incoming_number", number); }
@@ -156,7 +160,7 @@ impl Vm {
     pub(crate) fn register_telecom(&mut self) {
         use crate::android::{cls, nm};
         let info = self.classes.entry(TELECOM.into()).or_insert_with(|| cls(TELECOM, Some("Ljava/lang/Object;"), vec![], vec![]));
-        for (name, sig) in [("acceptRingingCall", "()V"), ("endCall", "()Z"), ("isInCall", "()Z")] {
+        for (name, sig) in [("placeCall", "(Landroid/net/Uri;Landroid/os/Bundle;)V"), ("acceptRingingCall", "()V"), ("endCall", "()Z"), ("isInCall", "()Z")] {
             info.methods.retain(|m| !(m.name == name && m.signature == sig));
             info.methods.push(nm(name, sig));
         }
@@ -174,14 +178,25 @@ impl Vm {
         }
     }
 
-    /// Coger y colgar: solo la pantalla de llamada del sistema.
-    pub(crate) fn telecom_call(&mut self, declaring: &str, name: &str) -> Option<Result<Outcome, crate::VmError>> {
+    /// Coger y colgar, solo la pantalla de llamada; llamar, solo la app de
+    /// Teléfono: las demás se la abren al usuario con el número puesto.
+    pub(crate) fn telecom_call(&mut self, declaring: &str, args: &[u32], name: &str) -> Option<Result<Outcome, crate::VmError>> {
         if declaring != TELECOM { return None; }
         let trusted = self.package_name.as_deref() == Some(LOCK_PACKAGE);
         let order = |make: fn(u8) -> Order| trusted && phone::call().is_some_and(|c| phone::send(make(c.id)));
         match name {
+            "placeCall" => {
+                let uri = args.get(1).copied().unwrap_or(0);
+                let text = self.obj_field(uri, "Landroid/net/Uri;", "mUri", "Ljava/lang/String;");
+                let number = self.string_value(text).and_then(|t| t.strip_prefix("tel:")).and_then(|t| phone::dialable(&t.replace("%2B", "+").replace("%20", "")));
+                if let (Some(DIALER_PACKAGE), None, Some(n)) = (self.package_name.as_deref(), phone::call(), number) { phone::send(Order::Dial(n)); }
+                Some(Ok(Outcome::ReturnVoid))
+            }
             "acceptRingingCall" => { order(Order::Answer); Some(Ok(Outcome::ReturnVoid)) }
-            "endCall" => Some(Ok(Outcome::ReturnInt(order(Order::HangUp) as i32))),
+            "endCall" => {
+                if let (true, Some(c)) = (trusted, self.ongoing_call.as_mut()) { c.refused = true; }
+                Some(Ok(Outcome::ReturnInt(order(Order::HangUp) as i32)))
+            }
             "isInCall" => Some(Ok(Outcome::ReturnInt(phone::call().is_some() as i32))),
             _ => None,
         }
@@ -205,7 +220,7 @@ impl Vm {
                     let text = args.get(1).and_then(|h| self.string_value(*h)).unwrap_or_default().to_string();
                     let Some(c) = phone::call() else { return Some(Outcome::ReturnVoid) };
                     match text.split_once('=') {
-                        Some(("call_hold", _)) if c.state != CallState::Ringing => { phone::send(Order::Hold(c.id)); }
+                        Some(("call_hold", _)) if matches!(c.state, CallState::Talking | CallState::Held) => { phone::send(Order::Hold(c.id)); }
                         Some(("call_tone", key)) => if let [k @ (b'0'..=b'9' | b'*' | b'#')] = key.as_bytes() { phone::send(Order::Tone(c.id, *k)); },
                         _ => {}
                     }

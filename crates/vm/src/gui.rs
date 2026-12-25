@@ -7683,30 +7683,7 @@ pub(crate) fn draw_system(
         );
     }
     draw_tree(&mut fb, root, (top, height as i32 - top - nav_h), canvases, crate::pool::cores());
-    if let Some(text) = toast {
-        let bw = (width as i32 - dp(32.0)).min(measure_text(text, sp(14.0), false) + dp(32.0));
-        let lines = wrap_text(text, bw - dp(24.0), sp(14.0), false);
-        let bh = lines.len() as i32 * line_height(sp(14.0)) + dp(20.0);
-        let bx = (width as i32 - bw) / 2;
-        let by = height as i32 - nav_h - bh - dp(24.0);
-        fb.fill_rect(bx, by, bw, bh, 0xdd33_3333);
-        border(&mut fb, bx, by, bw, bh, 0xff66_6666);
-        let mut ty = by + dp(10.0);
-        for line in &lines {
-            let tw = measure_text(line, sp(14.0), false);
-            draw_text(
-                &mut fb,
-                (bx, by, bw, bh),
-                bx + (bw - tw) / 2,
-                ty,
-                line,
-                sp(14.0),
-                false,
-                COLOR_TEXT,
-            );
-            ty += line_height(sp(14.0));
-        }
-    }
+    if let Some(text) = toast { draw_toast(&mut fb, text, nav_h); }
     if status_bar {
         draw_status_bar(&mut fb, width as i32, notifications, state);
         if shade_open {
@@ -7721,6 +7698,26 @@ pub(crate) fn draw_system(
     }
     apply_brightness(&mut fb);
     fb
+}
+
+/// El aviso de abajo como en Android 17: una píldora con los colores del tema.
+fn draw_toast(fb: &mut Framebuffer, text: &str, nav_h: i32) {
+    let (width, size) = (fb.width as i32, sp(14.0));
+    let (back, edge, ink) = if crate::material::dark() { (0xff2b_2f34, 0xff43_484e, 0xffe3_e6ea) } else { (0xfff7_f9fd, 0xffcf_d5de, 0xff1a_1c1e) };
+    let lines = wrap_text(text, width - dp(80.0), size, false);
+    let wide = lines.iter().map(|l| measure_text(l, size, false)).max().unwrap_or(0);
+    let (w, h) = (wide + dp(48.0), lines.len() as i32 * line_height(size) + dp(28.0));
+    let (x, y) = ((width - w) / 2, fb.height as i32 - nav_h - h - dp(24.0));
+    let line = dp(1.0).max(1);
+    // Con varias líneas, las esquinas se quedan en 24 dp.
+    let round = dp(24.0).min(h / 2);
+    systemui17::fill_round(fb, (x - line, y - line, w + 2 * line, h + 2 * line), round + line, edge);
+    systemui17::fill_round(fb, (x, y, w, h), round, back);
+    let mut ty = y + dp(14.0);
+    for l in &lines {
+        draw_text(fb, (x, y, w, h), x + (w - measure_text(l, size, false)) / 2, ty, l, size, false, ink);
+        ty += line_height(size);
+    }
 }
 
 pub fn render_ex(

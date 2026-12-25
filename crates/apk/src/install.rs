@@ -105,7 +105,7 @@ pub(crate) fn own_icon(apk: &Apk, density: f32) -> Option<asteroid_vm::gui::GuiI
         "com.android.gallery3d" => art!("galeria"),
         "com.android.messaging" => art!("mensajes"),
         "com.android.deskclock" => art!("reloj"),
-        "com.android.dialer" => art!("telefono"),
+        "com.android.dialer" | asteroid_vm::DIALER_PACKAGE => art!("telefono"),
         _ => return None,
     };
     let img = asteroid_vm::png::decode_png(png).ok()?;

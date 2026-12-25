@@ -61,7 +61,7 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "89" } }
+macro_rules! version { () => { "90" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
@@ -3881,7 +3881,7 @@ fn dry_run(script: &str) {
             "llamada" => {
                 use asteroid_vm::phone::{set_call, Call, CallState};
                 let call = |state| Some(Call { id: 1, state, number: Some("600 000 000".into()) });
-                set_call(match words.get(1) { Some(&"entrante") => call(CallState::Ringing), Some(&"hablando") => call(CallState::Talking), Some(&"retenida") => call(CallState::Held), _ => None });
+                set_call(match words.get(1) { Some(&"entrante") => call(CallState::Ringing), Some(&"hablando") => call(CallState::Talking), Some(&"saliente") => call(CallState::Dialing), Some(&"retenida") => call(CallState::Held), _ => None });
                 Ok(format!("abierta={} bloqueado={}", vm.call_tick(), vm.is_locked()))
             }
             "bloquear" => {

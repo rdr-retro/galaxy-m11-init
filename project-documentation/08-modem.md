@@ -27,7 +27,7 @@ the status bar, the lock screen and `TelephonyManager`). Bench programs: `tools/
   canceller (`Set topology commit failed`), so set `Voice Topology Disable` = {1, 0x11C05000} before every call.
   These voice controls are write-only: reading them returns EPERM, which must be ignored.
 - In-call controls: the call screen uses `AudioManager` (`setParameters("call_hold=1")`, `"call_tone=<key>"` for what has
-  no public API). DTMF is `0x28` (TLV 1: call id, length, digits); hold/resume is `0x31` with 3; end all is `0x31` with 8.
+  no public API). DTMF is `0x29` to start (TLV 1: call id, digit) and `0x2A` to stop (call id): the modem rejects burst DTMF `0x28` with error 24; hold/resume is `0x31` with 3; end all is `0x31` with 8.
   Never log the digits. Hands-free uses `SPK` and the top microphone (`INP3` through `ADC2`).
 
 ## Rules that must not be broken
@@ -37,6 +37,14 @@ the status bar, the lock screen and `TelephonyManager`). Bench programs: `tools/
 - Never log or store IMEI, IMSI, ICCID, phone number, operator name or a SIM PIN.
 - Power-on is guarded by `trial::begin("modem", 2)`.
 
+## Outgoing calls and the call log (v90)
+
+Only `es.raul.asteroid.telefono` may dial (`TelecomManager.placeCall` → `Order::Dial` → `0x20`, TLV 1 = number). Other apps'
+`ACTION_DIAL`/`ACTION_CALL` open it with the number filled in; the person presses call. Outgoing states 1, 4, 5 and 10 are
+`CallState::Dialing`, and the voice path opens there so the network's ringback is heard. The log is
+`data/system/llamadas` (mode 600, `crates/vm/src/calls17.rs`), readable only by the phone app and the call screen.
+Never write numbers to the system log.
+
 ## Not done yet
 
-SIM PIN entry, SMS (WMS), mobile data (WDS over `rmnet_ipa0`), outgoing calls, contact names.
+SIM PIN entry, SMS (WMS), mobile data (WDS over `rmnet_ipa0`), `*`/`#` service codes, contact names.

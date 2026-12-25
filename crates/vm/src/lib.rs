@@ -250,6 +250,7 @@ mod android;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 mod api17;
+mod calls17;
 mod lock;
 pub mod pool;
 pub mod record;
@@ -282,7 +283,7 @@ mod intent_xml;
 pub mod profiler;
 pub mod power;
 mod screen;
-pub use lock::LOCK_PACKAGE;
+pub use lock::{DIALER_PACKAGE, LOCK_PACKAGE};
 mod home;
 pub use home::{follows_system_theme, HOME_PACKAGE};
 mod sysapps;
@@ -973,6 +974,7 @@ pub struct Vm {
     lock_app_broken: bool,
     /// Llamada que ya se ha enseñado.
     call_seen: Option<(u8, phone::CallState)>,
+    ongoing_call: Option<calls17::Ongoing>,
     /// Vista del launcher que tiene el dedo, y si le falta saber el tema.
     home_target: u32,
     /// Vista que lleva el dedo arrastrado y las que tiene por encima.
@@ -1059,6 +1061,8 @@ pub struct Vm {
     overlay_since: Option<std::time::Instant>,
     /// Toast text currently shown, if any.
     toast_text: Option<String>,
+    /// Qué Toast es y cuándo se va.
+    toast_until: Option<(u32, std::time::Instant)>,
     /// Singleton android.content.res.Resources object handle.
     resources_object: u32,
     /// Inflated trees not attached to the content view (adapter
@@ -1418,6 +1422,7 @@ impl Vm {
             lock_app: None,
             lock_app_broken: false,
             call_seen: None,
+            ongoing_call: None,
             home_target: 0,
             drag_target: Default::default(),
             drag_kept: Default::default(),
@@ -1466,6 +1471,7 @@ impl Vm {
             overlay_key: String::new(),
             overlay_since: None,
             toast_text: None,
+            toast_until: None,
             resources_object: 0,
             detached_views: Vec::new(),
             focused_view: 0,
@@ -3340,6 +3346,8 @@ impl Vm {
     pub fn content_view(&self) -> Option<&gui::ViewNode> {
         self.content_view.as_ref()
     }
+
+    pub(crate) fn clear_toast(&mut self) { (self.toast_text, self.toast_until) = (None, None); }
 
     pub fn toast_text(&self) -> Option<&str> {
         self.toast_text.as_deref()

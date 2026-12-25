@@ -146,5 +146,17 @@ fn a_call_opens_over_anything_and_goes_away() {
     phone::set_call(None);
     vm.call_tick();
     run_for(&mut vm, 300);
+    // La que se hace desde aquí: sin pestañas, con botones desde el principio.
+    ring(3, CallState::Dialing);
+    assert!(vm.call_tick());
+    run_for(&mut vm, 300);
+    assert_eq!(tap(&mut vm, 444, 1190), [Order::Speaker(true)]);
+    assert_eq!(tap(&mut vm, 612, 1190), [], "no se retiene lo que aún no han cogido");
+    ring(3, CallState::Talking);
+    assert!(!vm.call_tick());
+    assert_eq!(tap(&mut vm, 360, 1424), [Order::HangUp(3)]);
+    phone::set_call(None);
+    vm.call_tick();
+    run_for(&mut vm, 300);
     assert!(vm.is_locked() && !on_call(&vm), "{} {:?} {:#?}", vm.is_locked(), vm.foreground_activity(), vm.framework_log_tail(14));
 }
