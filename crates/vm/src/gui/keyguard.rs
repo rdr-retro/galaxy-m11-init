@@ -283,7 +283,7 @@ pub(super) fn draw_wifi(fb: &mut Framebuffer, x: f32, y: f32, width: f32, level:
 fn draw_lock_status(fb: &mut Framebuffer, state: &StatusBarState, ink: u32) {
     let (w, bar_h) = (fb.width as i32, status_bar_h());
     let size = sp(14.0);
-    draw_text(fb, (0, 0, w, bar_h), dp(16.0), (bar_h - line_height(size)) / 2, crate::phone::state().label(), size, false, ink);
+    draw_text(fb, (0, 0, w, bar_h), dp(STATUS_BAR_EDGE_DP), (bar_h - line_height(size)) / 2 + dp(STATUS_BAR_DROP_DP), crate::phone::state().label(), size, false, ink);
     draw_status_icons(fb, state, ink);
 }
 
@@ -293,11 +293,11 @@ fn draw_battery(fb: &mut Framebuffer, state: &StatusBarState, ink: u32, right: i
     let (w, bar_h) = (fb.width as i32, status_bar_h());
     let dim = (ink & 0x00ff_ffff) | 0x5900_0000;
     let clip = (0, 0, w, bar_h);
-    let mid = bar_h as f32 / 2.0;
+    let mid = bar_h as f32 / 2.0 + dp(STATUS_BAR_DROP_DP) as f32;
     // Batería: cuerpo tenue, nivel encima; cargando, verde con la cifra y el rayo.
     let (bw, bh) = (dp(24.0), dp(13.0));
     let tail = if state.charging { dp(7.0) } else { dp(2.5) };
-    let (bx, by) = (right - tail - bw, (bar_h - bh) / 2);
+    let (bx, by) = (right - tail - bw, (bar_h - bh) / 2 + dp(STATUS_BAR_DROP_DP));
     let body = (bx, by, bw, bh);
     let level = state.battery_percent.min(100) as i32;
     let fill = if state.charging {
@@ -330,8 +330,8 @@ fn draw_battery(fb: &mut Framebuffer, state: &StatusBarState, ink: u32, right: i
 pub(super) fn draw_status_icons(fb: &mut Framebuffer, state: &StatusBarState, ink: u32) {
     let (w, bar_h) = (fb.width as i32, status_bar_h());
     let dim = (ink & 0x00ff_ffff) | 0x5900_0000;
-    let mid = bar_h as f32 / 2.0;
-    let mut right = w - dp(16.0);
+    let mid = bar_h as f32 / 2.0 + dp(STATUS_BAR_DROP_DP) as f32;
+    let mut right = w - dp(STATUS_BAR_EDGE_DP);
     if !state.battery_unknown {
         right = draw_battery(fb, state, ink, right) - dp(8.0);
     }
@@ -507,7 +507,7 @@ pub fn draw_lock_bar(fb: &mut Framebuffer, state: &StatusBarState, dark: bool, c
     fb.fill_rect(0, 0, w, bar_h, if solid { color } else if dark { 0x8000_0000 } else { 0x8cff_ffff });
     let ink = if dark { DARK.text } else { LIGHT.text };
     let size = sp(14.0);
-    draw_text(fb, (0, 0, w, bar_h), dp(16.0), (bar_h - line_height(size)) / 2, &host_clock().0, size, true, ink);
+    draw_text(fb, (0, 0, w, bar_h), dp(STATUS_BAR_EDGE_DP), (bar_h - line_height(size)) / 2 + dp(STATUS_BAR_DROP_DP), &host_clock().0, size, true, ink);
     draw_status_icons(fb, state, ink);
 }
 
@@ -691,8 +691,8 @@ mod tests {
                 let (left, right) = ((right - dp(90.0)) as usize, right as usize);
                 (0..h).flat_map(|y| fb.pixels[y * w + left..y * w + right].to_vec()).collect()
             };
-            let one = icons(&lock, w as i32 - dp(16.0));
-            assert_eq!(one, icons(&bar, w as i32 - dp(16.0)), "{battery_percent} % cargando={charging}");
+            let one = icons(&lock, w as i32 - dp(STATUS_BAR_EDGE_DP));
+            assert_eq!(one, icons(&bar, w as i32 - dp(STATUS_BAR_EDGE_DP)), "{battery_percent} % cargando={charging}");
             assert!(one.contains(&fill), "{battery_percent} %: falta su color");
             sheet.extend(bar.pixels);
         }

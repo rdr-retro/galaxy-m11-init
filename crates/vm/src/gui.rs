@@ -551,6 +551,16 @@ pub fn keyboard_hit(x: i32, y: i32, width: i32, height: i32) -> Option<KeyHit> {
 /// asked for a wider UI bar (v26) with elements in proportion,
 /// so 35dp (x1.4) and draw_status_bar scales icons/text to fit.
 pub const STATUS_BAR_H: i32 = systemui17::STATUS_BAR_17_DP; // Android 17 SystemUI (was 35dp Froyo-style)
+/// Margen lateral de la barra de estado (reloj/operador a la izquierda,
+/// batería/wifi/señal a la derecha), también en la pantalla de bloqueo.
+/// Raúl, 2026-12-25: con 16-18dp quedaban muy cerca de los bordes.
+pub const STATUS_BAR_EDGE_DP: f32 = 28.0;
+/// Desplazamiento hacia abajo del contenido de la barra (reloj/operador e
+/// iconos), también en la pantalla de bloqueo. Raúl, 2026-12-25: «bajalo
+/// un poquito más hacia abajo» tras aprobar el margen lateral, y después
+/// «un poco más» dos veces (3dp → 5dp → 6dp; la barra pasó de 28dp a
+/// 30dp para que el contenido no toque el borde inferior).
+pub const STATUS_BAR_DROP_DP: f32 = 6.0;
 pub const SHADE_HEADER_H: i32 = 30;
 pub const SHADE_ROW_H: i32 = 58;
 pub const SHADE_CLEAR_H: i32 = 38;
@@ -7555,7 +7565,7 @@ pub fn render_system_full(
     let mut canvases = std::collections::HashMap::new();
     draw_system(
         root, width, height, title, toast, status_bar, notifications,
-        shade_open, state, nav_bar, recents, &mut canvases, Vec::new(),
+        if shade_open { 1.0 } else { 0.0 }, state, nav_bar, recents, &mut canvases, Vec::new(),
     )
 }
 
@@ -7644,7 +7654,7 @@ pub(crate) fn draw_system(
     toast: Option<&str>,
     status_bar: bool,
     notifications: &[NotificationItem],
-    shade_open: bool,
+    shade_fraction: f32,
     state: &StatusBarState,
     nav_bar: bool,
     recents: Option<&[RecentItem]>,
@@ -7686,8 +7696,31 @@ pub(crate) fn draw_system(
     if let Some(text) = toast { draw_toast(&mut fb, text, nav_h); }
     if status_bar {
         draw_status_bar(&mut fb, width as i32, notifications, state);
-        if shade_open {
-            draw_shade_17(&mut fb, width as i32, height as i32 - nav_h, notifications, state);
+        // La cortina sigue al dedo: se revela hasta donde llega el
+        // arrastre (fracción de la pantalla), no de golpe. Abierta del
+        // todo llega hasta abajo (hasta la barra de navegación si la hay).
+        let shade_h = height as i32 - nav_h;
+        let reveal = (shade_fraction.clamp(0.0, 1.0) * shade_h as f32).round() as i32;
+        if reveal >= shade_h {
+            draw_shade_17(&mut fb, width as i32, shade_h, notifications, state);
+        } else if reveal > 0 {
+            if fb.recorded() {
+                fb.begin_layer();
+                draw_shade_17(&mut fb, width as i32, shade_h, notifications, state);
+                fb.end_layer([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], (0, 0, width as i32, reveal), (0, 0, width as i32, reveal), 1.0);
+            } else {
+                let mut layer = Framebuffer { width, height, pixels: fb.pixels.clone(), rec: None };
+                draw_shade_17(&mut layer, width as i32, shade_h, notifications, state);
+                let rows = (reveal as usize * width).min(fb.pixels.len());
+                fb.pixels[..rows].copy_from_slice(&layer.pixels[..rows]);
+            }
+            // Velo sobre lo que aún no tapa, en proporción a lo bajada,
+            // y el tirador en el borde que sigue al dedo.
+            let alpha = (0xb3 as f32 * shade_fraction.clamp(0.0, 1.0)) as u32;
+            fb.fill_rect(0, reveal, width as i32, shade_h - reveal, alpha << 24);
+            let hw = dp(32.0);
+            systemui17::fill_round(&mut fb, ((width as i32 - hw) / 2, reveal - dp(10.0), hw, dp(4.0)), dp(2.0), 0xff8e_9099);
+            draw_status_bar(&mut fb, width as i32, notifications, state);
         }
     }
     if let Some(items) = recents {

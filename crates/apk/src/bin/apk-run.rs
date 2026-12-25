@@ -599,12 +599,25 @@ fn real_main() -> i32 {
             }
             Action::Swipe(x, y, end_x, end_y, release) => {
                 // SystemUI first, like the window and the M11 touch
-                // paths: pull down from the status bar opens the shade.
-                if *release && vm.swipe_vertical(*y, *end_y) {
-                    println!("swipe ({x},{y})->({end_x},{end_y}): cortina {}", if vm.shade_open() { "abierta" } else { "cerrada" });
-                    continue;
-                }
+                // paths: la cortina sigue al dedo paso a paso y al
+                // soltar se asienta; sin soltar queda donde va el dedo.
                 if vm.touch_is_shade_gesture(*y) {
+                    vm.shade_touch(0, *x, *y);
+                    let mut captured = false;
+                    for i in 1..=12 {
+                        captured |= vm.shade_touch(1, x + (end_x - x) * i / 12, y + (end_y - y) * i / 12);
+                        let _ = vm.render_gui_if_needed(width, height);
+                    }
+                    if *release && captured {
+                        vm.shade_touch(2, *end_x, *end_y);
+                        // Esperar a que se asiente para la captura final.
+                        for _ in 0..30 {
+                            if vm.shade_fraction() <= 0.001 || vm.shade_fraction() >= 0.999 { break; }
+                            asteroid_vm::idle_sleep(std::time::Duration::from_millis(16));
+                            let _ = vm.render_gui(width, height);
+                        }
+                    }
+                    println!("swipe ({x},{y})->({end_x},{end_y}): cortina {:.2}", vm.shade_fraction());
                     continue;
                 }
                 if vm.home_touch(0, *x, *y) {
@@ -1212,6 +1225,23 @@ impl BridgeHost {
                 settle(vm);
                 Response::text("gesto en el launcher")
             }
+            Request::Swipe(x1, y1, x2, y2, ms) if vm.touch_is_shade_gesture(*y1) => {
+                let steps = (*ms / 16).max(1) as i32;
+                vm.shade_touch(0, *x1, *y1);
+                for i in 1..=steps {
+                    vm.shade_touch(1, x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
+                    let _ = vm.render_gui(width, height);
+                    asteroid_vm::idle_sleep(std::time::Duration::from_millis(16));
+                }
+                vm.shade_touch(2, *x2, *y2);
+                for _ in 0..30 {
+                    if vm.shade_fraction() <= 0.001 || vm.shade_fraction() >= 0.999 { break; }
+                    asteroid_vm::idle_sleep(std::time::Duration::from_millis(16));
+                    let _ = vm.render_gui(width, height);
+                }
+                settle(vm);
+                Response::text(format!("cortina {}", if vm.shade_open() { "desplegada" } else { "cerrada" }))
+            }
             Request::Swipe(x1, y1, x2, y2, ms) => {
                 let steps = (*ms / 16).max(1) as i32;
                 let mut press = Press::new((*x1, *y1));
@@ -1418,6 +1448,17 @@ fn run_window(vm: &mut Vm, width: usize, height: usize, mut bridge: Option<&mut 
         let (bx, by) = pos.unwrap_or_default();
         let phase = if !down { 2 } else if was_down { 1 } else { 0 };
         if (down || was_down) && !nav_held && (pos.is_some() || !down) && vm.brightness_touch(phase, bx, by) {
+            press = None;
+            was_down = down;
+            if let asteroid_vm::FrameState::Drawn(next) = vm.render_gui_if_needed(width, height) {
+                scaler.scale(&next, &mut display, win_w, win_h);
+            }
+            pace_frame_vm(vm, &mut deadline, 60);
+            continue;
+        }
+        // La cortina sigue al dedo: baja y sube con él, y al soltar
+        // se asienta. Un toque sin arrastre no lo captura: vale el clic.
+        if (down || was_down) && !nav_held && (pos.is_some() || !down) && vm.shade_touch(phase, bx, by) {
             press = None;
             was_down = down;
             if let asteroid_vm::FrameState::Drawn(next) = vm.render_gui_if_needed(width, height) {

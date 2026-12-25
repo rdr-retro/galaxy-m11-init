@@ -144,7 +144,7 @@ impl Vm {
         gui::set_density(self.density);
         let count = self.notifications.len();
         if phase == 0 {
-            self.brightness_held = self.status_bar && self.shade_open && !self.is_locked()
+            self.brightness_held = self.status_bar && self.shade_open && self.shade_fraction > 0.999 && !self.is_locked()
                 && matches!(gui::shade_hit(x, y, self.last_render_width, count), Some(gui::ShadeHit::Brightness(_)));
         }
         if !self.brightness_held { return false; }
@@ -228,5 +228,29 @@ mod tests {
         assert_eq!(gui::qs_state().brightness, 200, "lo que escribe Ajustes se aplica");
         vm.show_brightness(255);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn shade_follows_the_finger_and_settles() {
+        let mut vm = Vm::empty();
+        vm.set_display(720, 1280, 2.0);
+        vm.set_status_bar(true);
+        // Bajar desde la barra: a 320px de arrastre va por la cuarta parte.
+        assert!(!vm.shade_touch(0, 360, 10), "el toque aún no captura");
+        assert!(vm.shade_touch(1, 360, 330));
+        assert!((vm.shade_fraction() - 0.25).abs() < 0.001, "{}", vm.shade_fraction());
+        // Y vuelve con el dedo si se sube sin soltar.
+        assert!(vm.shade_touch(1, 360, 170));
+        assert!((vm.shade_fraction() - 0.125).abs() < 0.001, "{}", vm.shade_fraction());
+        assert!(vm.shade_touch(1, 360, 330));
+        assert!(vm.shade_touch(2, 360, 330), "al soltar se asienta");
+        assert!(vm.shade_open() && vm.has_system_animation(), "asentándose abierta, no de golpe");
+        // Abierta del todo, subirla la sigue igual y se asienta cerrada.
+        vm.set_shade_open(true);
+        assert!(!vm.shade_touch(0, 360, 600));
+        assert!(vm.shade_touch(1, 360, 280));
+        assert!((vm.shade_fraction() - 0.75).abs() < 0.001, "{}", vm.shade_fraction());
+        assert!(vm.shade_touch(2, 360, 280));
+        assert!(vm.has_system_animation(), "asentándose cerrada");
     }
 }

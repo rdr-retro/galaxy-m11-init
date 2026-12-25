@@ -129,7 +129,7 @@ impl Vm {
         self.power_menu = false;
         self.power_panel = None;
         self.recents_open = false;
-        self.shade_open = false;
+        self.set_shade_open(false);
         let shown = if self.lock_app_shown() {
             let context = self.activity_stack.last().map_or(0, |r| r.handle);
             let opened = self.launch_activity(LOCK_PACKAGE, CALL_SCREEN, intent, context, -1);

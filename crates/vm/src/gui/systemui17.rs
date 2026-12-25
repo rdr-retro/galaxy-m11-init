@@ -38,8 +38,10 @@ pub(super) const MOBILE_BARS: [&str; 4] = [
 const BATTERY_BODY: &str = "M2.75,3C2.75,1.757 3.757,0.75 5,0.75H20C21.795,0.75 23.25,2.205 23.25,4V10C23.25,11.795 21.795,13.25 20,13.25H5C3.757,13.25 2.75,12.243 2.75,11V3Z";
 
 /// AOSP status_bar_height on devices with a camera cutout like the
-/// Galaxy M11 (the 24dp default plus the cutout inset).
-pub const STATUS_BAR_17_DP: i32 = 28;
+/// Galaxy M11 (the 24dp default plus the cutout inset). Raúl,
+/// 2026-12-25: 28dp → 30dp para bajar un poco más el contenido de la
+/// barra sin que toque el borde inferior.
+pub const STATUS_BAR_17_DP: i32 = 30;
 /// AOSP navigation_bar_height.
 pub const NAV_BAR_17_DP: i32 = 48;
 
@@ -374,15 +376,15 @@ pub fn draw_status_bar_17(fb: &mut Framebuffer, width: i32, notifications: &[Not
     let (bg, light) = content_tone(fb, bar_h);
     fb.fill_rect(0, 0, width, bar_h, bg);
     let ink = if light { 0xff1f_1f1f } else { 0xffff_ffff };
-    // Clock, left (status_bar_padding_start + rounded-corner inset).
+    // Clock, left, con el margen lateral común de la barra.
     let (clock, _) = host_clock();
     let size = sp(14.0);
-    let x0 = dp(18.0);
-    let ty = (bar_h - line_height(size)) / 2;
+    let x0 = dp(STATUS_BAR_EDGE_DP);
+    let ty = (bar_h - line_height(size)) / 2 + dp(STATUS_BAR_DROP_DP);
     draw_text(fb, (0, 0, width, bar_h), x0, ty, &clock, size, true, ink);
     let mut x = x0 + measure_text(&clock, size, true) + dp(8.0);
     for n in notifications.iter().take(4) {
-        draw_notification_icon(fb, x, (bar_h - dp(16.0)) / 2, dp(16.0), &n.app_label);
+        draw_notification_icon(fb, x, (bar_h - dp(16.0)) / 2 + dp(STATUS_BAR_DROP_DP), dp(16.0), &n.app_label);
         x += dp(20.0);
     }
     // Los mismos iconos que en la pantalla de bloqueo.
@@ -467,6 +469,16 @@ mod tests {
         let bar = status_bar_h() as usize * 360;
         let light = fb.pixels[..bar].iter().filter(|p| (**p & 0xff) > 0xc0).count();
         assert!(light > 50, "light clock/icons on a dark app: {light}");
+    }
+
+    #[test]
+    fn shade_panel_reaches_the_bottom() {
+        set_density(2.0);
+        let mut fb = Framebuffer::new(720, 1280, 0xffff_ffff);
+        draw_shade_17(&mut fb, 720, 1280, &[], &StatusBarState::default());
+        // Última fila: panel, no velo ni fondo de la app.
+        assert_eq!(fb.pixels[1279 * 720 + 10], SHADE_SCRIM);
+        assert_eq!(fb.pixels[1279 * 720 + 709], SHADE_SCRIM);
     }
 }
 
@@ -750,10 +762,11 @@ pub(super) fn spanish_date() -> String {
 pub fn draw_shade_17(fb: &mut Framebuffer, width: i32, height: i32, notifications: &[NotificationItem], state: &StatusBarState) {
     let qs = qs_state();
     let l = shade_layout(width, notifications.len());
-    // Opaque Material dark panel over the whole area, scrim below it.
-    let panel_bottom = l.bottom.min(height);
+    // Panel opaco hasta abajo del todo (Raúl, 2026-12-25: «la cortina
+    // de los ajustes rápidos y el brillo debe de llegar hasta abajo»);
+    // el contenido sigue arriba y el resto es panel, sin franja de velo.
+    let panel_bottom = height;
     fb.fill_rect(0, 0, width, panel_bottom, SHADE_SCRIM);
-    fb.fill_rect(0, panel_bottom, width, height - panel_bottom, 0xb300_0000);
     // Header.
     let (clock, _) = host_clock();
     draw_text(fb, (0, l.clock.1, width, dp(64.0)), l.clock.0, l.clock.1, &clock, sp(34.0), false, TEXT_PRIMARY);
@@ -830,9 +843,7 @@ pub fn draw_shade_17(fb: &mut Framebuffer, width: i32, height: i32, notification
     }
     // Drag handle at the panel's bottom edge.
     let hw = dp(32.0);
-    if panel_bottom < height {
-        fill_round(fb, ((width - hw) / 2, panel_bottom - dp(10.0), hw, dp(4.0)), dp(2.0), 0xff8e_9099);
-    }
+    fill_round(fb, ((width - hw) / 2, panel_bottom - dp(10.0), hw, dp(4.0)), dp(2.0), 0xff8e_9099);
     // The status bar stays on top of the shade, now over the panel.
     draw_status_bar_17(fb, width, notifications, state);
 }

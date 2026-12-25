@@ -13775,7 +13775,7 @@ impl Vm {
     pub fn press_home(&mut self) -> Result<String, VmError> {
         self.force_render = true;
         self.recents_open = false;
-        self.shade_open = false;
+        self.set_shade_open(false);
         let parked = self.park_above(1);
         // El launcher de Android 17 también lo recibe estando delante:
         // cierra el cajón o vuelve a la primera página.

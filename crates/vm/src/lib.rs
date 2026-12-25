@@ -953,6 +953,14 @@ pub struct Vm {
     notifications: Vec<PostedNotification>,
     /// Notification shade (cortina) currently pulled down.
     shade_open: bool,
+    /// Cuánto ha bajado la cortina (0 cerrada, 1 hasta abajo): sigue
+    /// al dedo durante el arrastre y se asienta al soltar.
+    shade_fraction: f32,
+    /// Arrastre de la cortina: (x, y de inicio, fracción inicial,
+    /// gesto ya capturado, última y, último instante, velocidad px/s).
+    shade_drag: Option<(i32, i32, f32, bool, i32, std::time::Instant, f32)>,
+    /// Asentamiento tras soltar: (desde, hasta, inicio).
+    shade_anim: Option<(f32, f32, std::time::Instant)>,
     /// El dedo tiene cogida la barra de brillo.
     brightness_held: bool,
     /// White navigation bar at the bottom (SystemUI, v15):
@@ -1411,6 +1419,9 @@ impl Vm {
             power_panel: None,
             notifications: Vec::new(),
             shade_open: false,
+            shade_fraction: 0.0,
+            shade_drag: None,
+            shade_anim: None,
             brightness_held: false,
             nav_bar: false,
             nav_press: None,
@@ -3164,7 +3175,7 @@ impl Vm {
             self.power_menu = false;
             self.power_panel = None;
             self.recents_open = false;
-            self.shade_open = false;
+            self.set_shade_open(false);
             self.log_framework(format!("pantalla de bloqueo ({})", if gui::lock_dark() { "oscura" } else { "clara" }));
         }
     }
@@ -3253,7 +3264,7 @@ impl Vm {
         self.force_render = true;
         self.recents_open = !self.recents_open;
         if self.recents_open {
-            self.shade_open = false;
+            self.set_shade_open(false);
         }
         let n = self.recent_tasks.len();
         self.log_framework(format!(
@@ -3467,6 +3478,7 @@ impl Vm {
         mix_str(&mut h, &self.window_title);
         mix_str(&mut h, self.toast_text.as_deref().unwrap_or(""));
         for b in [self.status_bar, self.shade_open, self.keyboard_open, self.nav_bar, self.recents_open] { mix(&mut h, b as u64); }
+        mix(&mut h, self.shade_fraction.to_bits() as u64);
         mix(&mut h, self.recent_tasks.len() as u64);
         for r in &self.recent_tasks {
             mix_str(&mut h, &r.package);
@@ -3527,7 +3539,7 @@ impl Vm {
     pub fn has_system_animation(&self) -> bool {
         let t = self.transition.as_ref().map(|(_, since, _)| since.elapsed().as_millis() < 220).unwrap_or(false);
         let o = self.overlay_since.map(|since| since.elapsed().as_millis() < 180).unwrap_or(false);
-        t || o
+        t || o || self.shade_anim.is_some()
     }
 
     pub fn render_gui(&mut self, width: usize, height: usize) -> Option<gui::Framebuffer> {
@@ -3572,6 +3584,7 @@ impl Vm {
             self.local_roots.clear();
         }
         gui::set_density(self.density);
+        self.advance_shade();
         if self.keyguard.is_some() {
             // Lock screen over everything; background work keeps going.
             let _ = self.poll_system_services();
@@ -3664,7 +3677,7 @@ impl Vm {
         let toast = self.toast_text.clone();
         let items: Vec<gui::NotificationItem> =
             self.notifications.iter().map(|n| n.item.clone()).collect();
-        let shade = self.shade_open;
+        let shade = self.shade_fraction;
         let status_bar = self.status_bar;
         let nav_bar = self.nav_bar && !locked;
         let recents_items = if self.recents_open {
@@ -3801,11 +3814,11 @@ impl Vm {
         self.finish_launch_timing();
         let overlay_now = format!("d{}m{}s{}r{}k{}",
             dialog_item.is_some() as u8, menu_panel.is_some() as u8,
-            shade as u8, recents_items.is_some() as u8, keyboard as u8);
+            0, recents_items.is_some() as u8, keyboard as u8);
         if overlay_now != self.overlay_key {
             let was_none = self.overlay_key.is_empty() || self.overlay_key == "d0m0s0r0k0";
             self.overlay_key = overlay_now;
-            if !was_none || dialog_item.is_some() || menu_panel.is_some() || shade || recents_items.is_some() || keyboard {
+            if !was_none || dialog_item.is_some() || menu_panel.is_some() || recents_items.is_some() || keyboard {
                 if self.last_frame.is_some() {
                     self.overlay_since = Some(std::time::Instant::now());
                 }
@@ -3872,14 +3885,114 @@ impl Vm {
         self.shade_open
     }
 
+    /// Apertura/cierre programático, al instante (capturas, --shade,
+    /// cerrar al abrir Ajustes o una notificación).
     pub fn set_shade_open(&mut self, open: bool) {
+        self.shade_drag = None;
+        self.shade_anim = None;
+        self.shade_fraction = if open { 1.0 } else { 0.0 };
         if self.shade_open != open {
-            self.force_render = true;
             self.shade_open = open;
             self.log_framework(format!(
                 "cortina de notificaciones {}",
                 if open { "desplegada" } else { "cerrada" }
             ));
+        }
+        self.force_render = true;
+    }
+
+    pub fn shade_fraction(&self) -> f32 {
+        self.shade_fraction
+    }
+
+    fn shade_height_px(&self) -> i32 {
+        (self.display_height - if self.nav_bar { gui::nav_bar_h() } else { 0 }).max(1)
+    }
+
+    /// Asentarse abierta o cerrada desde donde esté (al soltar el dedo
+    /// o al tocar la barra): 220 ms, sin bajar de golpe.
+    fn animate_shade(&mut self, open: bool) {
+        let to = if open { 1.0 } else { 0.0 };
+        if (self.shade_fraction - to).abs() < 0.001 {
+            self.set_shade_open(open);
+            return;
+        }
+        self.shade_open = true;
+        self.shade_anim = Some((self.shade_fraction, to, std::time::Instant::now()));
+        self.force_render = true;
+        self.log_framework(format!(
+            "cortina de notificaciones {}",
+            if open { "desplegada" } else { "cerrada" }
+        ));
+    }
+
+    fn advance_shade(&mut self) {
+        let Some((from, to, since)) = self.shade_anim else { return };
+        let t = (since.elapsed().as_millis() as f32 / 220.0).clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - t).powi(3);
+        self.shade_fraction = from + (to - from) * e;
+        if t >= 1.0 {
+            self.shade_anim = None;
+            self.shade_fraction = to;
+            self.shade_open = to > 0.5;
+        }
+        self.force_render = true;
+    }
+
+    /// Dedo en la cortina (0 baja, 1 se mueve, 2 se levanta), como el
+    /// brillo: al arrastrar, la cortina sigue al dedo píxel a píxel;
+    /// al soltar se asienta abierta o cerrada. `true` si el gesto es
+    /// suyo; un toque sin arrastre no lo captura (vale el clic).
+    pub fn shade_touch(&mut self, phase: u8, x: i32, y: i32) -> bool {
+        gui::set_density(self.density);
+        if !self.status_bar || self.is_locked() || self.power_menu || self.recents_open {
+            if phase == 2 { self.shade_drag = None; }
+            return false;
+        }
+        match phase {
+            0 => {
+                if self.brightness_held { return false; }
+                // Cerrada, solo se coge desde la barra de estado;
+                // abierta o a medias, desde cualquier sitio de ella.
+                if self.shade_fraction <= 0.001 && y >= gui::status_bar_h() { return false; }
+                self.shade_anim = None;
+                self.shade_drag = Some((x, y, self.shade_fraction, false, y, std::time::Instant::now(), 0.0));
+                false
+            }
+            1 => {
+                let Some((x0, y0, start, captured, last_y, last_at, vel)) = self.shade_drag else { return false };
+                let now = std::time::Instant::now();
+                let dt = now.duration_since(last_at).as_secs_f32();
+                let vel = if dt > 0.001 { vel * 0.7 + 0.3 * (y - last_y) as f32 / dt } else { vel };
+                let (dx, dy) = (x - x0, y - y0);
+                let captured = captured || (dy.abs() > gui::dp(12.0) && dy.abs() >= dx.abs());
+                if captured {
+                    self.shade_open = true;
+                    self.shade_fraction = (start + dy as f32 / self.shade_height_px() as f32).clamp(0.0, 1.0);
+                    self.force_render = true;
+                }
+                self.shade_drag = Some((x0, y0, start, captured, y, now, vel));
+                captured
+            }
+            _ => {
+                let Some((_, y0, start, captured, _, _, vel)) = self.shade_drag.take() else { return false };
+                if !captured { return false; }
+                let dy = y - y0;
+                let fling = gui::dp(400.0) as f32;
+                let open = if vel > fling {
+                    true
+                } else if vel < -fling {
+                    false
+                } else if start <= 0.001 {
+                    dy > gui::dp(24.0)
+                } else if start >= 0.999 {
+                    dy >= -gui::dp(24.0)
+                } else {
+                    self.shade_fraction > 0.5
+                };
+                self.animate_shade(open);
+                true
+            }
         }
     }
 
@@ -3951,7 +4064,7 @@ impl Vm {
     /// scroll or drag with it.
     pub fn touch_is_shade_gesture(&self, from_y: i32) -> bool {
         gui::set_density(self.density);
-        self.status_bar && (self.shade_open || from_y < gui::status_bar_h())
+        self.status_bar && (self.shade_open || self.shade_fraction > 0.001 || from_y < gui::status_bar_h())
     }
 
     pub fn swipe_vertical(&mut self, from_y: i32, to_y: i32) -> bool {
@@ -3959,12 +4072,12 @@ impl Vm {
         if !self.status_bar {
             return false;
         }
-        if !self.shade_open && from_y < gui::status_bar_h() && to_y - from_y > gui::dp(24.0) {
-            self.set_shade_open(true);
+        if self.shade_fraction < 0.5 && from_y < gui::status_bar_h() && to_y - from_y > gui::dp(24.0) {
+            self.animate_shade(true);
             return true;
         }
-        if self.shade_open && from_y - to_y > gui::dp(24.0) {
-            self.set_shade_open(false);
+        if self.shade_fraction >= 0.5 && from_y - to_y > gui::dp(24.0) {
+            self.animate_shade(false);
             return true;
         }
         false
@@ -4010,8 +4123,8 @@ impl Vm {
             return Ok(None);
         }
         if y < gui::status_bar_h() {
-            let open = !self.shade_open;
-            self.set_shade_open(open);
+            let open = self.shade_fraction < 0.5;
+            self.animate_shade(open);
             return Ok(Some(format!(
                 "barra de estado: cortina {}",
                 if open { "desplegada" } else { "cerrada" }
@@ -4019,6 +4132,9 @@ impl Vm {
         }
         if !self.shade_open {
             return Ok(None);
+        }
+        if self.shade_fraction < 0.999 {
+            return Ok(Some("cortina en movimiento".into()));
         }
         match gui::shade_hit(x, y, self.last_render_width, self.notifications.len()) {
             Some(gui::ShadeHit::Tile(i)) => Ok(Some(self.toggle_qs_tile(i))),

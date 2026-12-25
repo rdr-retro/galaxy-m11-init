@@ -61,7 +61,7 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "91" } }
+macro_rules! version { () => { "92" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
@@ -3039,6 +3039,7 @@ fn run_launcher(mut fb: Framebuffer) {
     // Estado del dedo principal.
     let mut press: Option<(f32, f32)> = None; // origen
     let mut nav_held = false;
+    let mut shade_held = false; // dedo en la barra/cortina: sigue al dedo (v92)
     let mut home_held: Option<(f32, f32)> = None; // dedo sobre la barra de navegación
     let mut last: (f32, f32) = (0.0, 0.0);
     let mut scrolling = false;
@@ -3455,6 +3456,42 @@ fn run_launcher(mut fb: Framebuffer) {
                 }
                 TouchEvent::Move(x, y) if vm.brightness_touch(1, x as i32, y as i32) => {}
                 TouchEvent::Up(..) | TouchEvent::PrimarySwitch(..) if vm.brightness_touch(2, 0, 0) => {}
+                // La cortina sigue al dedo (v92): baja y sube con él
+                // y al soltar se asienta; un toque sin arrastre vale
+                // como clic (baldosas de ajustes rápidos).
+                TouchEvent::Down(x, y) if vm.touch_is_shade_gesture(y as i32) => {
+                    vm.shade_touch(0, x as i32, y as i32);
+                    press = Some((x, y));
+                    last = (x, y);
+                    scrolling = false;
+                    drawer_dragging = false;
+                    fling_px_frame = 0.0;
+                    shade_held = true;
+                }
+                TouchEvent::Move(x, y) if shade_held => {
+                    vm.shade_touch(1, x as i32, y as i32);
+                    last = (x, y);
+                }
+                TouchEvent::Up(x, y) if shade_held => {
+                    shade_held = false;
+                    press = None;
+                    if vm.shade_touch(2, x as i32, y as i32) {
+                        log_fast("cortina asentada tras arrastre");
+                    } else {
+                        let click_result = std::panic::catch_unwind(
+                            std::panic::AssertUnwindSafe(|| vm.click_at(x as i32, y as i32)),
+                        );
+                        match click_result.unwrap_or_else(|_| {
+                            log_sync("PANIC en click_at: recuperando al Launcher");
+                            let _ = vm.press_home();
+                            Ok(None)
+                        }) {
+                            Ok(Some(what)) => log(&format!("click cortina ({x:.0},{y:.0}): {what}")),
+                            Ok(None) => {}
+                            Err(e) => log(&format!("click cortina bloqueado: {e:?}")),
+                        }
+                    }
+                }
                 // El launcher recibe el dedo tal cual.
                 TouchEvent::Down(x, y) if vm.home_touch(0, x as i32, y as i32) => {
                     press = None;
