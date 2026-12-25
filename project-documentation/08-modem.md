@@ -25,7 +25,7 @@ the status bar, the lock screen and `TelephonyManager`). Bench programs: `tools/
 - Call audio does not pass through us: open and start `pcmC0D34` (VoiceMMode1) in both directions and keep it open.
   Its period must be 2048 to 4096 bytes. Without the vendor's ACDB calibration the DSP refuses the default echo
   canceller (`Set topology commit failed`), so set `Voice Topology Disable` = {1, 0x11C05000} before every call.
-  Mute and gain controls return EPERM until the session is running.
+  These voice controls are write-only: reading them returns EPERM, which must be ignored.
 
 ## Rules that must not be broken
 

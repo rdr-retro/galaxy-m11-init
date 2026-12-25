@@ -48,7 +48,9 @@ fn set(control: &File, name: &str, value: &Value) -> io::Result<()> {
     call(control, INFO, info.0.as_mut_ptr())?;
     let mut v = Block::<1224>::new();
     v.0[..64].copy_from_slice(&info.0[..64]);
-    call(control, READ, v.0.as_mut_ptr())?;
+    // Los mandos de la llamada son de solo escritura: no poder leerlos no es un fallo.
+    let _ = call(control, READ, v.0.as_mut_ptr());
+    v.0[..64].copy_from_slice(&info.0[..64]);
     let (kind, count) = (info.u32(64), info.u32(72) as usize);
     match value {
         Name(wanted) if kind == ENUMERATED => {
