@@ -10,7 +10,7 @@ valen para el PC y para el móvil.
 
 ## Cómo va por dentro
 
-- **En el móvil** (`galaxy-m11-init`, v34): android2-rust es PID 1,
+- **En el móvil** (`galaxy-m11-init`, v34): asteroid-rust es PID 1,
   no hay init de Android ni adbd. El init crea por configfs un
   gadget USB con una función **CDC-ACM** (puerto serie): fabricante
   `ASTEROID`, producto `ASTEROID Galaxy M11 bridge`, ids
@@ -93,7 +93,7 @@ Si el comando falla, el informe puede contener resultados parciales.
 
 El init busca `PARTNAME=super` en sysfs, abre el dispositivo en lectura
 y valida la geometría, las sumas SHA-256, las tablas y los tramos del
-[formato LP de Android](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h).
+formato LP de Android (AOSP `platform/system/core/+/refs/heads/main/fs_mgr/liblp/include/liblp/metadata_format.h`).
 Admite la ranura 0 y su copia de reserva, un solo dispositivo y tramos
 lineales sin sufijos A/B. No admite snapshots. Crea un
 [mapa lineal](https://docs.kernel.org/admin-guide/device-mapper/linear.html)

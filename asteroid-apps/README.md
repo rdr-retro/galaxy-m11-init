@@ -1,0 +1,20 @@
+# Apps de ASTEROID
+
+Las apps propias del sistema: escritas por nosotros para Android 17, en Java salvo el cubo.
+Cada una tiene su carpeta con el código (`src`), los recursos (`res`), el
+manifiesto y su `build.sh`.
+
+| Carpeta | App | Paquete | APK que genera |
+|---|---|---|---|
+| `bloqueo` | Pantalla de bloqueo | `es.raul.asteroid.bloqueo` | `crates/apk/assets/bloqueo.apk` |
+| `inicio` | Launcher: escritorio y cajón de apps | `es.raul.asteroid.inicio` | `crates/apk/assets/inicio.apk` |
+| `wifi` | Pantalla de Wi-Fi | `es.raul.asteroid.wifi` | `crates/apk/assets/wifi.apk` |
+| `cubo` | Cubo 3D de prueba, en C (NDK, solo arm64-v8a) | `es.raul.asteroid.cubo` | `crates/apk/assets/cubo.apk` |
+
+Para recompilar una hacen falta el SDK de Android (plataforma 37) y un JDK:
+
+    asteroid-apps/bloqueo/build.sh
+
+Sin argumentos sustituye el APK de la tabla; con una ruta, lo deja allí.
+El del bloqueo va dentro del ejecutable, así que después hay que recompilar
+`apk-run`. El del launcher se lee como fichero.

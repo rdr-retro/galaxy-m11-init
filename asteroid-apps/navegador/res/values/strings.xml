@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Navegador</string>
+    <string name="address">Buscar o escribir una dirección</string>
+    <string name="back">Atrás</string>
+    <string name="reload">Recargar</string>
+</resources>

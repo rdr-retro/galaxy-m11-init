@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="use">Use Wi-Fi</string>
+    <string name="none">This device has no Wi-Fi available</string>
+    <string name="off">Wi-Fi is off</string>
+    <string name="searching">Looking for networks…</string>
+    <string name="connected">Connected</string>
+    <string name="connecting">Connecting…</string>
+    <string name="wrong">Wrong password. Tap to try again</string>
+    <string name="saved">Saved</string>
+    <string name="secured">Secured</string>
+    <string name="open">Open</string>
+    <string name="password">Password</string>
+    <string name="show">Show password</string>
+    <string name="connect">Connect</string>
+    <string name="cancel">Cancel</string>
+    <string name="forget">Forget</string>
+    <string name="too_short">At least 8 characters</string>
+</resources>

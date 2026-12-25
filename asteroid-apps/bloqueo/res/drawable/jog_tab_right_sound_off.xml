@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true">
+            <shape>
+                <solid android:color="@color/secondary_container_active" />
+                <corners android:topLeftRadius="40dp" android:bottomLeftRadius="40dp" />
+                <size android:width="104dp" android:height="80dp" />
+            </shape>
+    </item>
+    <item android:state_pressed="true">
+            <shape>
+                <solid android:color="@color/secondary_container_pressed" />
+                <corners android:topLeftRadius="40dp" android:bottomLeftRadius="40dp" />
+                <size android:width="104dp" android:height="80dp" />
+            </shape>
+    </item>
+    <item>
+            <shape>
+                <solid android:color="@color/secondary_container" />
+                <corners android:topLeftRadius="40dp" android:bottomLeftRadius="40dp" />
+                <size android:width="104dp" android:height="80dp" />
+            </shape>
+    </item>
+</selector>

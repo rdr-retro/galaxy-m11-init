@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Wi-Fi</string>
+    <string name="use">Usar Wi-Fi</string>
+    <string name="none">Este aparato no tiene Wi-Fi disponible</string>
+    <string name="off">El Wi-Fi está apagado</string>
+    <string name="searching">Buscando redes…</string>
+    <string name="connected">Conectado</string>
+    <string name="connecting">Conectando…</string>
+    <string name="wrong">Contraseña incorrecta. Toca para probar otra vez</string>
+    <string name="saved">Guardada</string>
+    <string name="secured">Con contraseña</string>
+    <string name="open">Abierta</string>
+    <string name="password">Contraseña</string>
+    <string name="show">Mostrar contraseña</string>
+    <string name="connect">Conectar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="forget">Olvidar</string>
+    <string name="too_short">Al menos 8 caracteres</string>
+</resources>

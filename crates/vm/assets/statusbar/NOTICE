@@ -1,0 +1,52 @@
+Status bar icons: original Android 2.2 (Froyo) framework-res artwork,
+stat_sys_battery_* / stat_sys_signal_0..4 / stat_sys_wifi_signal_0..4
+(mdpi, 25x25), taken unmodified from AOSP platform/frameworks/base
+core/res/res/drawable-mdpi at tag android-2.2_r1
+(commit 71beeab14a891297b6658c4aeb47557083091aa1,
+AOSP `platform/frameworks/base`).
+
+Android 2.2 has no "_fully" signal/wifi variants (those arrived with
+Gingerbread 2.3) and its battery levels are only
+0/10/20/40/60/80/100 plus charge_anim0..5 and unknown; the port maps
+its declared battery percent onto the closest Froyo level at or below
+it. Nothing here comes from Android 2.3.
+
+   Copyright (C) 2010 The Android Open Source Project
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+   implied. See the License for the specific language governing
+   permissions and limitations under the License.
+
+sha256 of the bundled files:
+8a85e5b8a65bb7b1d4f5d22373624901cacbec44611f09a43fbaafd24ff0259a  stat_sys_battery_0.png
+3a86fe4d34edae399d1b12545f36216e1f9af09d9265f1fc44a19c4c74e0da14  stat_sys_battery_10.png
+e114865ee8e30ebd0bcc9703d51b7b4034241d43bcacabc33d35492c4fd7199a  stat_sys_battery_100.png
+41a13bc6e02e26523790489cb2e41748d2c9616818ce40d6fc98ae799a1cb7f0  stat_sys_battery_20.png
+93eaf82cd845fe56c7558f9af8fc728c8c809883bc9eb0a9ab9fcf79f7a19ca8  stat_sys_battery_40.png
+e323e8fecc675060ba3b85a1e43661af0979f9d88d7f66e9a23c6746c2f232de  stat_sys_battery_60.png
+8f9f84c1ed8d2b11165d84b1facbe2f3714921438816e00e1ba20c23816c8ab3  stat_sys_battery_80.png
+1d62f718417f60c8db9e383c2d0c9df849ccf026857e5d059c69c94d7766a696  stat_sys_battery_charge_anim0.png
+8a115a28ca24eb0432885b877ff8b3672203c5651fea9e0cf5350c3dfba3aba2  stat_sys_battery_charge_anim1.png
+36cfa082353d4baa68f6415a4b4116d69c9c2ce9af6c937795a1d137b96286ef  stat_sys_battery_charge_anim2.png
+351a7fed95be9a3984bff7860cc465d6ca1b9a6a95a52b7a0e6829ca13a4db58  stat_sys_battery_charge_anim3.png
+557dab0026d2b901f1e6ea8e5f40d13fae889554f3ff0d0adc601aa696bd9c71  stat_sys_battery_charge_anim4.png
+abe6457073325f87748ffc6c6c29aedee3b4446c82a792a74dfb0a7374ae96f2  stat_sys_battery_charge_anim5.png
+18a5e5c8cec6ed5b308208897ea2e61db376ec5603de07da5938a1acf047b4d2  stat_sys_battery_unknown.png
+39a12c30c599e0390d25fea66cb9c90e165cab17a49fc75ec68901a4e0be94a8  stat_sys_signal_0.png
+1aaf3ffec2bd28cb04703952b60eb14c1cf8f5915c5c96a22e094f201d33dfd7  stat_sys_signal_1.png
+b606f2d4130ff831440a7c508282a59109ad484ff98e3f3c1b1839eee569027e  stat_sys_signal_2.png
+5569ea44aad19427286aff873042510e4349fe8409edefd645c3becd56d8b373  stat_sys_signal_3.png
+7d60516ab473866c918a10aa5adef688f5aac8c72cdcf2d32445bea5e4383f04  stat_sys_signal_4.png
+14099221dabfcc668d77f2966a64ff29c5cba69c4f2d2091172e7175a7c42444  stat_sys_wifi_signal_0.png
+0c1d46f2a83b917565e8d7f04dc89417fa8b5cefa82ce4971c6b3d2b5765aa48  stat_sys_wifi_signal_1.png
+b92b19834689b853d60abac7a5de83e5b76d366733998d758ff16a874085f90d  stat_sys_wifi_signal_2.png
+e3fd456d34e90753fcc8dfbbbd763b4b6a6c292d72a6fe65e30d1b8eaea00011  stat_sys_wifi_signal_3.png
+a283e126e47b91e87edb13245ab72c048648c40dc2430d6e44945ca78915c747  stat_sys_wifi_signal_4.png

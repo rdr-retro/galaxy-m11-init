@@ -1,29 +1,35 @@
-[package]
-name = "galaxy-m11-init"
-version = "0.1.0"
-edition = "2021"
-description = "android2-rust as PID 1 init for Samsung Galaxy M11 (SM-M115F): fbdev + evdev, Launcher Froyo 2.2"
-license = "Apache-2.0"
+[workspace]
+members = ["crates/apk", "crates/arm", "crates/binder", "crates/bridge", "crates/dex", "crates/galaxy-m11-init", "crates/ota", "crates/power", "crates/vm"]
+resolver = "2"
+exclude = ["vendor"]
 
-[[bin]]
-name = "android2rust-init"
-path = "src/main.rs"
+# minifb 0.26.0 con un parche en src/os/posix/x11.rs: la ventana no parpadea
+# al cambiar de tamaño (busca «ASTEROID» en ese fichero).
+[patch.crates-io]
+minifb = { path = "vendor/minifb" }
 
-[dependencies]
-android2-apk = { path = "../apk", default-features = false }
-# tls (v23): HTTPS real en el móvil (rustls + raíces Mozilla),
-# para que Market 2 cargue catálogo e iconos en red directa.
-android2-vm = { path = "../vm", default-features = false }
-# Puente ASTEROID: el móvil se ve por USB como puerto serie y
-# asteroid-ctl (Ubuntu) lo maneja: capturas, toques, tiempos de
-# carga, logs, memoria.
-asteroid-bridge = { path = "../bridge", features = ["vm"] }
-ab_glyph = "0.2"
-libc = "0.2"
+# Todo va a velocidad, no a tamaño: la VM, lo que la rodea (lector DEX,
+# binder…) y las dependencias (tablas hash, fuentes, descompresor).
+[profile.release.package."*"]
+opt-level = 3
 
-[features]
-# HTTPS (rustls + ring): necesita compilador C para aarch64 al
-# compilar ring. Sin ella (--no-default-features) el init compila
-# solo con Rust, pero Market 2 no puede descargar por HTTPS.
-default = ["tls"]
-tls = ["android2-vm/tls"]
+[profile.release.package.asteroid-dex]
+opt-level = 3
+
+[profile.release.package.asteroid-vm]
+opt-level = 3
+
+[profile.release.package.asteroid-binder]
+opt-level = 3
+
+[profile.release.package.asteroid-bridge]
+opt-level = 3
+
+[profile.release.package.asteroid-apk]
+opt-level = 3
+
+[profile.release.package.galaxy-m11-init]
+opt-level = 3
+
+[profile.dev.package.asteroid-arm]
+opt-level = 2

@@ -1,0 +1,20 @@
+[package]
+name = "asteroid-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "ASTEROID bridge: control, screenshots, load times and logs of a device running asteroid-rust (Galaxy M11 over USB, desktop over a local socket)"
+license = "CC-BY-NC-SA-4.0"
+
+[dependencies]
+libc = "0.2"
+asteroid-vm = { path = "../vm", default-features = false, optional = true }
+
+[features]
+# Answers that read the VM (apps, log, tree, load times...): enabled
+# by the hosts that run the VM (galaxy-m11-init, apk-run). The
+# Ubuntu tool asteroid-ctl builds without it, light and fast.
+vm = ["dep:asteroid-vm"]
+
+[[bin]]
+name = "asteroid-ctl"
+path = "src/bin/asteroid-ctl.rs"

@@ -1,0 +1,8 @@
+# ASTEROID bridge: Galaxy M11 con asteroid-rust conectado por USB.
+# El móvil se presenta como puerto serie CDC-ACM con ids 1d6b:0104
+# (el kernel de Samsung cambia los textos a SAMSUNG_Android, así
+# que se reconoce por los ids). Esta regla da acceso al usuario sin
+# root, crea /dev/asteroid y aparta a ModemManager (si no, mandaría
+# órdenes AT al puerto al conectarlo).
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d6b", ATTR{idProduct}=="0104", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", MODE="0666", TAG+="uaccess", SYMLINK+="asteroid", ENV{ID_MM_DEVICE_IGNORE}="1"

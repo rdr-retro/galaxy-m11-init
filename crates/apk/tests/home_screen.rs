@@ -1,0 +1,95 @@
+//! El launcher de Android 17 (asteroid-apps/inicio) como raíz del sistema.
+use asteroid_apk::{layout::ApkResources, Apk};
+use asteroid_vm::{InstalledPackage, Vm, HOME_PACKAGE};
+use std::time::{Duration, Instant};
+
+const W: usize = 720;
+const H: usize = 1560;
+const LIGHT: u32 = 0xfff2_f7fc;
+const DARK: u32 = 0xff11_181d;
+
+fn run_for(vm: &mut Vm, ms: u64) {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end { let _ = vm.render_gui_if_needed(W, H); }
+}
+
+fn swipe(vm: &mut Vm, from: (i32, i32), to: (i32, i32)) {
+    assert!(vm.home_touch(0, from.0, from.1));
+    for i in 1..=10 {
+        vm.home_touch(1, from.0 + (to.0 - from.0) * i / 10, from.1 + (to.1 - from.1) * i / 10);
+        run_for(vm, 12);
+    }
+    vm.home_touch(2, to.0, to.1);
+}
+
+/// Fondo del cajón, donde no hay iconos ni teclado.
+fn sheet(vm: &mut Vm) -> u32 { vm.render_gui(W, H).unwrap().pixels[900 * W + 6] }
+
+#[test]
+fn drawer_theme_keyboard_and_home_key() {
+    let apk = Apk::open(include_bytes!("../assets/inicio.apk")).expect("apk del launcher");
+    assert_eq!(apk.manifest.package, HOME_PACKAGE);
+    assert!(apk.manifest.launcher_activity().is_none() && apk.manifest.home_activity().is_some());
+    let resources = ApkResources::from_apk(&apk);
+    let mut vm = Vm::new(apk.dex);
+    vm.set_display(W as i32, H as i32, 2.0);
+    vm.switch_api_profile(asteroid_vm::ApiProfile::Android17);
+    vm.set_status_bar(true);
+    vm.set_nav_bar(true);
+    vm.set_lock_dark(false);
+    vm.set_package_name(HOME_PACKAGE);
+    vm.set_resource_provider(Box::new(resources));
+    vm.register_package_runtime_services(HOME_PACKAGE, Vec::new(), "Landroid/app/Application;", Vec::new(), Vec::new(), None);
+    // El propio launcher, una app de Android 2.0 y otra de Android 17.
+    for (package, sdk) in [(HOME_PACKAGE, 37), ("prueba.vieja", 5), ("prueba.nueva", 37)] {
+        vm.install_package(InstalledPackage {
+            package: package.into(), label: package.into(), icon: None,
+            launcher_activity: Some(format!("{package}.Main")), home_activity: None,
+            widget_providers: Vec::new(), min_sdk: Some(sdk), target_sdk: Some(sdk),
+        });
+    }
+    let class = "Les/raul/asteroid/inicio/HomeActivity;";
+    let act = vm.alloc_object(class).unwrap();
+    vm.call_instance(act, "<init>", "()V", &[act]).unwrap();
+    vm.push_root_activity(act, HOME_PACKAGE, class);
+    for step in ["onCreate", "onStart", "onResume"] {
+        if let Err(e) = vm.perform_activity_lifecycle(act, step, 0) {
+            panic!("{step}: {}", vm.describe_error(&e));
+        }
+    }
+    run_for(&mut vm, 500);
+    assert_ne!(sheet(&mut vm), LIGHT);
+
+    // Subir el dedo abre el cajón; la animación sigue sola al soltar.
+    swipe(&mut vm, (360, 1100), (360, 600));
+    run_for(&mut vm, 700);
+    assert_eq!(sheet(&mut vm), LIGHT);
+
+    // El tema cambia con el launcher delante.
+    vm.set_lock_dark(true);
+    run_for(&mut vm, 100);
+    assert_eq!(sheet(&mut vm), DARK);
+
+    // Atrás lo cierra. Tocar el buscador lo abre con el teclado.
+    vm.press_back().unwrap();
+    run_for(&mut vm, 600);
+    assert_ne!(sheet(&mut vm), DARK);
+    vm.click_at(360, 1410).unwrap();
+    run_for(&mut vm, 900);
+    assert!(vm.keyboard_open());
+    assert_eq!(sheet(&mut vm), DARK);
+
+    // Inicio también lo cierra, aunque ya se esté en el inicio.
+    vm.press_home().unwrap();
+    run_for(&mut vm, 600);
+    assert!(!vm.keyboard_open());
+    assert_ne!(sheet(&mut vm), DARK);
+    vm.set_lock_dark(false);
+
+    // Tocar una app que aún se está cargando no da error: se abrirá sola.
+    vm.click_at(360, 1410).unwrap();
+    run_for(&mut vm, 900);
+    vm.press_back().unwrap();
+    vm.click_at(100, 320).unwrap();
+    assert!(vm.framework_log_tail(50).iter().any(|l| l.contains("prueba.nueva se abrirá")), "{:?}", vm.framework_log_tail(20));
+}

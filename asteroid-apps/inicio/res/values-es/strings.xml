@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Inicio</string>
+    <string name="search">Buscar apps</string>
+    <string name="add">Añadir a inicio</string>
+    <string name="remove">Quitar</string>
+    <string name="uninstall">Desinstalar</string>
+    <string name="empty">No hay apps con ese nombre</string>
+    <string name="full">No queda sitio en el inicio</string>
+    <string name="cannot_open">No se pudo abrir la app</string>
+</resources>

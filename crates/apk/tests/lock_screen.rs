@@ -1,0 +1,80 @@
+//! La app de bloqueo (asteroid-apps/bloqueo) puesta por el sistema encima de otra.
+use asteroid_apk::{install, Apk};
+use asteroid_vm::{gui, Vm, LOCK_PACKAGE};
+use std::time::{Duration, Instant};
+
+const W: usize = 720;
+const H: usize = 1560;
+
+fn home() -> Vm {
+    let apk = Apk::open(include_bytes!("../assets/bloqueo.apk")).expect("apk de bloqueo");
+    assert_eq!(apk.manifest.package, LOCK_PACKAGE);
+    let mut vm = Vm::new(apk.dex);
+    vm.set_display(W as i32, H as i32, 2.0);
+    vm.set_status_bar(true);
+    vm.set_nav_bar(true);
+    vm.set_package_name("prueba.inicio");
+    install::register_lock_screen(&mut vm);
+    let act = vm.alloc_object("Landroid/app/Activity;").unwrap();
+    vm.call_instance(act, "<init>", "()V", &[act]).unwrap();
+    vm.push_root_activity(act, "prueba.inicio", "Landroid/app/Activity;");
+    let view = vm.alloc_object("Landroid/widget/FrameLayout;").unwrap();
+    vm.call_instance(view, "<init>", "(Landroid/content/Context;)V", &[view, act]).unwrap();
+    vm.call_instance(act, "setContentView", "(Landroid/view/View;)V", &[act, view]).unwrap();
+    vm.render_gui(W, H).expect("inicio");
+    vm
+}
+
+fn run_for(vm: &mut Vm, ms: u64) {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end && vm.render_gui(W, H).is_some() {}
+}
+
+fn drag(vm: &mut Vm, from: i32, to: i32, release: bool) {
+    vm.keyguard_touch(0, from, 1320);
+    for i in 1..=8 {
+        vm.keyguard_touch(1, from + (to - from) * i / 8, 1320);
+        vm.render_gui(W, H);
+    }
+    if release && vm.is_locked() { vm.keyguard_touch(2, to, 1320); }
+}
+
+#[test]
+fn the_app_locks_unlocks_and_silences() {
+    let mut vm = home();
+    vm.set_lock_dark(false);
+    vm.lock_screen();
+    assert!(vm.is_locked());
+    let light = vm.render_gui(W, H).unwrap();
+    assert!(vm.framework_log_tail(400).iter().all(|l| !l.contains("se usa la del sistema")), "se cayó a la de reserva");
+
+    // Atrás e Inicio no llegan: el toque suelto y el arrastre corto no abren.
+    vm.keyguard_touch(0, 360, 700);
+    vm.keyguard_touch(2, 360, 700);
+    drag(&mut vm, 60, 300, true);
+    run_for(&mut vm, 400);
+    assert!(vm.is_locked());
+
+    // Pestaña derecha: silencio y vuelta.
+    drag(&mut vm, 660, 120, true);
+    run_for(&mut vm, 900);
+    assert!(vm.silent_mode() && vm.is_locked());
+    drag(&mut vm, 660, 120, true);
+    run_for(&mut vm, 900);
+    assert!(!vm.silent_mode() && vm.is_locked());
+
+    // Pestaña izquierda: desbloquea y vuelve lo de antes.
+    drag(&mut vm, 60, 600, true);
+    run_for(&mut vm, 600);
+    assert!(!vm.is_locked());
+    assert_eq!(vm.foreground_activity(), Some("Landroid/app/Activity;"));
+
+    // El tema oscuro cambia los recursos de la app.
+    vm.set_lock_dark(true);
+    vm.lock_screen();
+    let dark = vm.render_gui(W, H).unwrap();
+    // Pestaña de desbloquear: contenedor primario de cada tema.
+    let at = 1290 * W + 20;
+    assert_eq!((light.pixels[at], dark.pixels[at]), (0xffc5_e7ff, 0xff00_4c6c));
+    assert!(gui::lock_dark());
+}

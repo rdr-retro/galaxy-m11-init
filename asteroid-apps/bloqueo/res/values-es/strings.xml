@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pantalla de bloqueo</string>
+    <string name="lockscreen_carrier_default">Sin cobertura</string>
+    <string name="lockscreen_plugged_in">Cargando (%d %%)</string>
+    <string name="lockscreen_charged">Cargado</string>
+    <string name="lockscreen_low_battery">Conecta el cargador</string>
+    <string name="lockscreen_missing_sim_message_short">Falta la tarjeta SIM</string>
+    <string name="lockscreen_network_locked_message">Bloqueada para la red</string>
+    <string name="lockscreen_sim_locked_message">La tarjeta SIM está bloqueada</string>
+    <string name="lockscreen_instructions_when_pattern_disabled">Desliza para desbloquear</string>
+    <string name="lockscreen_unlock_label">Desbloquear</string>
+    <string name="lockscreen_sound_on_label">Activar sonido</string>
+    <string name="lockscreen_sound_off_label">Desactivar sonido</string>
+    <string name="global_action_silent_mode_on_status">El sonido está desactivado</string>
+    <string name="global_action_silent_mode_off_status">El sonido está activado</string>
+</resources>

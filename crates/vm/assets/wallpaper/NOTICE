@@ -1,0 +1,10 @@
+default_wallpaper.png: converted losslessly from
+res/drawable/default_wallpaper.jpg (640x480, sha256
+3b3265853c84d5844f6f11c840374d0bfff4d9e23212c04572e884542e9fad53)
+in framework-res.apk from the official Android 2.2
+(Froyo, API 8, FRF91) SDK platform package
+android-2.2_r03-linux.zip (sha256
+7c9ea1bd7cb225504bd085d7c93ae27d52bd88d29b621d28108f82fef68177c0),
+system.img sha256
+d1a1c1b6be31b2980c75c6e748c10074613ce68b8f7efa411f92c8a02e05f443.
+Android Open Source Project, Apache License 2.0.

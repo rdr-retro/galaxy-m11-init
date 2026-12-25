@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="es.raul.asteroid.actualizaciones"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="37" />
+    <application
+        android:label="@string/app_name"
+        android:icon="@drawable/ic_updates"
+        android:theme="@style/Theme.Updates"
+        android:enableOnBackInvokedCallback="false"
+        android:allowBackup="false">
+        <activity
+            android:name=".UpdatesActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|uiMode|keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout">
+            <!-- Sin icono propio: se entra desde Ajustes > About device. -->
+            <intent-filter>
+                <action android:name="android.settings.SYSTEM_UPDATE_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

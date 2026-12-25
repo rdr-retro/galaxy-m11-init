@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paleta Material 3 en tema oscuro. -->
+<resources>
+    <color name="scrim">#80000000</color>
+    <color name="on_surface">#FFFFFFFF</color>
+    <color name="on_surface_variant">#FFD5DEE5</color>
+    <color name="clock">#FFC5E7FF</color>
+    <color name="primary_container">#FF004C6C</color>
+    <color name="primary_container_pressed">#FF00658E</color>
+    <color name="primary_container_active">#FF007FB2</color>
+    <color name="on_primary_container">#FFC5E7FF</color>
+    <color name="secondary_container">#FF2B3942</color>
+    <color name="secondary_container_pressed">#FF3A4954</color>
+    <color name="secondary_container_active">#FF4F606D</color>
+    <color name="on_secondary_container">#FFD2E5F4</color>
+    <color name="tertiary_container">#FF624000</color>
+    <color name="tertiary_container_pressed">#FF7A5200</color>
+    <color name="tertiary_container_active">#FF9A6900</color>
+    <color name="on_tertiary_container">#FFFFDDB3</color>
+    <color name="target_fill">#40000000</color>
+    <color name="target_line">#FF84CFFF</color>
+    <color name="keyguard_text_color_soundon">#FF84CFFF</color>
+    <color name="keyguard_text_color_soundoff">#FFFABD5C</color>
+    <color name="battery_charging">#FF1ECB4F</color>
+    <color name="battery_low">#FFFF6B5E</color>
+    <color name="battery_track">#59FFFFFF</color>
+    <bool name="light_bars">false</bool>
+</resources>

@@ -1,4 +1,4 @@
-# android2-rust en Galaxy M11 (SM-M115F)
+# asteroid-rust en Galaxy M11 (SM-M115F)
 
 ## Kernel Samsung
 
@@ -560,8 +560,8 @@ Fluidez:
   reserva si el commit falla); blit de frame completo en un
   solo memcpy cuando el stride es el ancho exacto; dirty-rect
   con primer/último píxel distinto por fila.
-- `opt-level = 3` para `galaxy-m11-init`, `android2-vm` y
-  `android2-apk` en release (antes el perfil global era
+- `opt-level = 3` para `galaxy-m11-init`, `asteroid-vm` y
+  `asteroid-apk` en release (antes el perfil global era
   `opt-level = "z"`, pensado para tamaño, y el render pagaba
   el precio en el Cortex-A53).
 
@@ -715,7 +715,7 @@ reales: cajón -> Calculator (fila 1) abre Calculator, no Browser;
 atrás en barra cierra Calculator y vuelve; cajón -> Music abre
 Music; casa en barra vuelve al Launcher; recientes muestra 2
 apps. Captura `galaxy-m11-v17-calculator-720x1560.png` revisada
-visualmente. Tests android2-vm: todos pasan (gui 34/34 incluido).
+visualmente. Tests asteroid-vm: todos pasan (gui 34/34 incluido).
 Init aarch64 musl estático compilado (6125112 bytes, sha256
 `b061cb7827ef27ac2fe1524236a1445534f8dcc5a3129c9a6f50a66af4b7578c`).
 Zip v17 (18647640 bytes, integridad `unzip -t` OK; frente al
@@ -753,7 +753,7 @@ join en cuanto el Launcher está listo, sin duración mínima.
 
 Verificado en host 720x1560 densidad 2 con barra: cajón ->
 Music -> atrás vuelve al Launcher (antes sin content view),
-cajón de nuevo operativo, casa vuelve. Tests android2-vm en
+cajón de nuevo operativo, casa vuelve. Tests asteroid-vm en
 verde. Init aarch64 musl estático 6140904 bytes sha256
 8d468341e72335d4f5316e980f4d9160349d3fbef9c11af87a3ed17e16b0ead3.
 Zip v18 18659230 bytes, unzip -t OK, sha256
@@ -816,7 +816,7 @@ ni en el cajón del Launcher, sin widgets y botón de apagado sin
 bloquear pantalla.
 
 Causa iconos/widgets (diferencia host/dispositivo): el init
-compila android2-vm con default-features=false, sin SQLite
+compila asteroid-vm con default-features=false, sin SQLite
 (no hay toolchain C aarch64-musl para la amalgamación de
 rusqlite). El proveedor de favoritos devolvía cursor vacío SIN
 columnas; el cargador de LauncherModel moría en
@@ -883,7 +883,7 @@ Medido después, misma ruta: ES launch total 654 ms
 reapertura de ES tras Home restaurada de multitarea sin
 onCreate (captura galaxy-m11-v22-es-restaurada-720x1560.png).
 Primera apertura en frío sigue costando el onCreate real de la
-app; la precarga lo adelanta al reposo. Tests: android2-vm lib
+app; la precarga lo adelanta al reposo. Tests: asteroid-vm lib
 4/4 y gui 38/38 en debug sin SQLite. Zip v22: ver abajo.
 
 ## v23 bootanimation de Raúl + scroll en Ajustes + TLS (2026-12-19)
@@ -907,10 +907,10 @@ pisa el offset de scroll, y scroll_at elige el contenedor
 desplazable más profundo que aún puede moverse (un hijo al
 final de su recorrido no se traga el arrastre). Verificado:
 Settings scroll 0 -> 400 (max 571), captura
-android2-rust-settings-v23-scroll-720x1560.png con
+asteroid-rust-settings-v23-scroll-720x1560.png con
 Accessibility/Dock/Date & time visibles; test nuevo
 scrollview_content_taller_than_viewport_can_scroll; gui
-39/39 y android2-apk en verde.
+39/39 y asteroid-apk en verde.
 
 Bootanimation: fotogramas reescalados a 648x106 y
 cuantizados a paleta 256 colores con alfa (430 KB total)
@@ -923,7 +923,7 @@ galaxy-m11-v23-bootanimation-720x1560.png. Los PNG son
 binarios: no suben por el conector, viven en el clon
 local y embebidos en el init del zip.
 
-TLS en el init: feature tls de android2-vm activada
+TLS en el init: feature tls de asteroid-vm activada
 (rustls + raíces Mozilla) compilando ring con clang
 --target=aarch64-linux-musl (no hay aarch64-linux-musl-gcc
 en la máquina). HTTPS real en el móvil para que Market 2
@@ -960,7 +960,7 @@ Causas reproducidas en host ruta dispositivo (sin SQLite, TLS,
   recortados; redibujo de hermanos con clip y offset de
   ancestros (draw_subtree_at_path); la vista personalizada se
   compone en su posición desplazada. Captura
-  android2-rust-market2-v24-scroll-720x1560.png: lista deslizada
+  asteroid-rust-market2-v24-scroll-720x1560.png: lista deslizada
   700px, cabecera fija, nada sobre las barras. En el sandbox los
   iconos siguen en blanco (CA interceptora rechazada por la app);
   en red directa deben cargar.
@@ -1300,6 +1300,10 @@ tiempo libre del bucle (hasta 12 ms por vuelta) es para ellos.
 
 ## v38: pantalla de bloqueo de Android 2.2 y multitarea (2026-12-20)
 
+> La v53 sustituye esta pantalla de bloqueo por una con el aspecto de
+> Android 17 (ver `galaxy-m11-v53-pasos.md`). La v54 la devuelve, con Material
+> Design y como app de Android 17 (ver `galaxy-m11-v54-pasos.md`).
+
 - Pantalla de bloqueo real de Froyo como componente de la VM
   (`gui/keyguard.rs`), con las imágenes originales de framework-res
   hdpi (`assets/lockscreen`, AOSP android-2.2_r1, Apache 2.0):
@@ -1352,3 +1356,14 @@ apunta a ARM con Binder de 64 bits. Una [variante comunitaria de vendor](https:/
 mezcla firmware del M115F y del A207F. No se incluyeron sus binarios.
 La referencia para conectar la app al controlador es la
 [arquitectura de cámara de AOSP](https://source.android.com/docs/core/camera).
+
+## v41 · Sonda de cámara automática (2026-12-20)
+
+- Al arrancar, un hilo de fondo (5 s, sin competir con el escritorio)
+  ejecuta el inventario de solo lectura de `super` y guarda el
+  informe en `/cache/android2rust/camera-probe.txt`: nodos
+  binder/hwbinder/vndbinder/ion/video/media, HAL de cámara y versión
+  VINTF, proveedor y ABI. No se ejecutan binarios del fabricante.
+- `Camera.open()` aún falla: no hay frame real todavía. La v41 deja
+  el inventario en hardware para decidir la mini-capa vendor.
+- Pasos completos en `docs/galaxy-m11-v41-pasos.md`.

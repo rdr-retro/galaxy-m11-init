@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Actualizaciones</string>
+    <string name="motto">«Nosotros interpretamos, no copiamos»</string>
+    <string name="installed">ASTEROID versión %1$d</string>
+    <string name="none">Este aparato no se actualiza desde aquí</string>
+    <string name="idle">Busca si hay una versión nueva. Se descarga por Wi-Fi y solo cuando tú quieras.</string>
+    <string name="retired">La versión %1$d no arrancaba bien y el sistema ha vuelto solo a la anterior. Tus datos siguen aquí.</string>
+    <string name="checking">Buscando…</string>
+    <string name="current">Tienes la última versión</string>
+    <string name="found">Hay una versión nueva: la %1$d</string>
+    <string name="size">Descarga de %1$s MB. Tus apps y tus datos no se tocan.</string>
+    <string name="downloading">Descargando la versión %1$d</string>
+    <string name="progress">%1$s de %2$s MB</string>
+    <string name="keep">Puedes salir de esta pantalla: la descarga sigue.</string>
+    <string name="ready">La versión %1$d está lista</string>
+    <string name="restart_hint">Reinicia el teléfono para empezar a usarla. Si algo falla, vuelve sola la de ahora.</string>
+    <string name="failed">No se ha podido</string>
+    <string name="check">Buscar actualizaciones</string>
+    <string name="download">Descargar</string>
+    <string name="restart">Reiniciar ahora</string>
+    <string name="again">Volver a intentarlo</string>
+</resources>

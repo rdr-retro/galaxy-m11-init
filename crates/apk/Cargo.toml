@@ -1,0 +1,29 @@
+[package]
+name = "asteroid-apk"
+version = "0.1.0"
+edition = "2021"
+description = "APK opener for Android 2.x: ZIP, binary AndroidManifest (AXML), resources.arsc and DEX loading"
+license = "CC-BY-NC-SA-4.0"
+
+[dependencies]
+asteroid-dex = { path = "../dex" }
+libc = "0.2"
+asteroid-vm = { path = "../vm", default-features = false }
+minifb = { version = "0.26", optional = true }
+asteroid-bridge = { path = "../bridge", features = ["vm"], optional = true }
+image-webp = { version = "0.2", default-features = false }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+mimalloc = { version = "=0.1.52", default-features = false, optional = true }
+
+[features]
+default = ["window", "sqlite", "tls", "fastalloc"]
+# Reservas de memoria rápidas (mimalloc): las del sistema, sobre todo en
+# musl, frenan una VM que crea objetos sin parar. Necesita compilador de C.
+fastalloc = ["dep:mimalloc"]
+sqlite = ["asteroid-vm/sqlite"]
+tls = ["asteroid-vm/tls"]
+window = ["dep:minifb", "dep:asteroid-bridge"]
+
+[[bin]]
+name = "apk-run"
+required-features = ["window"]

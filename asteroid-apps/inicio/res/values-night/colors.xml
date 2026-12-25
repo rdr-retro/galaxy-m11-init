@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paleta Material 3 en tema oscuro. -->
+<resources>
+    <color name="surface">#FF11181D</color>
+    <color name="surface_high">#FF263138</color>
+    <color name="on_surface">#FFE4EAEF</color>
+    <color name="on_surface_variant">#FFBFC9D1</color>
+    <color name="pill">#E61B252B</color>
+    <color name="menu">#FF263138</color>
+    <color name="accent">#FF84CFFF</color>
+    <color name="plate">#FFE4EAEF</color>
+    <color name="plate_accent">#FF3F4B54</color>
+    <color name="handle">#66BFC9D1</color>
+    <bool name="light_bars">false</bool>
+</resources>

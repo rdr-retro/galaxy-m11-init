@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Bloqueo" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- Escala tipográfica Material 3 -->
+    <style name="TextAppearance.Body" parent="@android:style/TextAppearance">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textColor">@color/on_surface</item>
+    </style>
+    <style name="TextAppearance.Carrier" parent="TextAppearance.Body">
+        <item name="android:textSize">20sp</item>
+    </style>
+    <style name="TextAppearance.Clock" parent="TextAppearance.Body">
+        <item name="android:fontFamily">storopia</item>
+        <item name="android:textSize">80sp</item>
+        <item name="android:textColor">@color/clock</item>
+    </style>
+    <style name="TextAppearance.SlidingTabNormal" parent="TextAppearance.Body">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">22sp</item>
+        <item name="android:textColor">@color/on_surface</item>
+    </style>
+    <style name="TextAppearance.SlidingTabActive" parent="TextAppearance.SlidingTabNormal" />
+</resources>

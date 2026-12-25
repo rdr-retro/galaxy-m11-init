@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lock screen</string>
+    <string name="lockscreen_carrier_default">No service</string>
+    <string name="lockscreen_plugged_in">Charging (%d%%)</string>
+    <string name="lockscreen_charged">Charged</string>
+    <string name="lockscreen_low_battery">Connect your charger</string>
+    <string name="lockscreen_missing_sim_message_short">No SIM card</string>
+    <string name="lockscreen_network_locked_message">Network locked</string>
+    <string name="lockscreen_sim_locked_message">SIM card is locked</string>
+    <string name="lockscreen_instructions_when_pattern_disabled">Slide to unlock</string>
+    <string name="lockscreen_unlock_label">Unlock</string>
+    <string name="lockscreen_sound_on_label">Sound on</string>
+    <string name="lockscreen_sound_off_label">Sound off</string>
+    <string name="global_action_silent_mode_on_status">Sound is OFF</string>
+    <string name="global_action_silent_mode_off_status">Sound is ON</string>
+</resources>
