@@ -59,7 +59,7 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "83" } }
+macro_rules! version { () => { "84" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
@@ -68,13 +68,13 @@ fn density_for_width(width: usize) -> f32 {
 /// Batería real del M11 (v24) desde /sys/class/power_supply:
 /// (porcentaje 0..=100, cargando). Samsung expone `battery`
 /// con capacity/status; se acepta cualquier entrada type=Battery
-/// y, si no hay type, una con capacity. status Charging/Full con
-/// cargador cuenta como cargando (animación Froyo); Discharging/
-/// Not charging no. Sin lectura válida: None y la barra muestra
+/// y, si no hay type, una con capacity. Con el cable puesto cuenta
+/// como cargando aunque esté llena o el chip haga una pausa. Sin lectura válida: None y la barra muestra
 /// el icono original stat_sys_battery_unknown. Sin cambio
 /// gráfico: solo el estado que elige el icono Froyo.
 fn read_battery_in(root: &Path) -> Option<(u8, bool)> {
     let entries = std::fs::read_dir(root).ok()?;
+    let plugged = charger_connected(root);
     let mut fallback: Option<(u8, bool)> = None;
     for entry in entries.flatten() {
         let dir = entry.path();
@@ -90,9 +90,7 @@ fn read_battery_in(root: &Path) -> Option<(u8, bool)> {
             continue;
         };
         let status = read("status").unwrap_or_default();
-        let charging = status.eq_ignore_ascii_case("Charging")
-            || (status.eq_ignore_ascii_case("Full")
-                && read("online").map(|s| s == "1").unwrap_or(false));
+        let charging = status.eq_ignore_ascii_case("Charging") || plugged;
         let is_battery = read("type")
             .map(|t| t.eq_ignore_ascii_case("Battery"))
             .unwrap_or(false)
@@ -108,6 +106,14 @@ fn read_battery_in(root: &Path) -> Option<(u8, bool)> {
         }
     }
     fallback
+}
+
+/// ¿Hay cargador? En `battery/online` Samsung no pone un sí o un no, sino el
+/// tipo de cable: 1 es ninguno y 3, 4… cada clase de cargador. Los demás
+/// (`usb`, `pc_port`, `ac`) sí dicen 0 o 1.
+fn charger_connected(root: &Path) -> bool {
+    let number = |path: &str| std::fs::read_to_string(root.join(path)).ok().and_then(|s| s.trim().parse::<i32>().ok()).unwrap_or(0);
+    number("battery/online") > 1 || ["usb/online", "usb/present", "pc_port/online", "ac/online", "wireless/online"].iter().any(|p| number(p) == 1)
 }
 
 fn read_battery() -> Option<(u8, bool)> {
@@ -4093,6 +4099,13 @@ mod tests {
         std::fs::write(bat.join("capacity"), "42
 ").unwrap();
         assert_eq!(read_battery_in(&root), Some((42, false)));
+        // Sin cable Samsung escribe un 1; con cable, su tipo. Llena o en
+        // pausa sigue enchufada: el icono no puede despistarse.
+        for (status, cable, charging) in [("Full", "4", true), ("Not charging", "4", true), ("Discharging", "3", true), ("Full", "1", false), ("Discharging", "1", false)] {
+            std::fs::write(bat.join("status"), status).unwrap();
+            std::fs::write(bat.join("online"), cable).unwrap();
+            assert_eq!(read_battery_in(&root), Some((42, charging)), "{status} con cable {cable}");
+        }
         std::fs::write(bat.join("capacity"), "999
 ").unwrap();
         assert_eq!(read_battery_in(&root), None);
