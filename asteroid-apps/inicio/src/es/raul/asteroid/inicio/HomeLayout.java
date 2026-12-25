@@ -106,11 +106,6 @@ class HomeLayout extends FrameLayout {
         return mSearch.getText().length() == 0;
     }
 
-    void typeSearch() {
-        mSearch.requestFocus();
-        keyboard().showSoftInput(mSearch, 0);
-    }
-
     void hideKeyboard() {
         keyboard().hideSoftInputFromWindow(getWindowToken(), 0);
         mSearch.clearFocus();

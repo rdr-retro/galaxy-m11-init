@@ -43,11 +43,11 @@ class HomeView extends View {
     private final HashMap<String, String> mDrawerShort = new HashMap<String, String>();
     private final Typeface mMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
-    private int mSurface, mSurfaceHigh, mOnSurface, mOnVariant, mPill, mMenuColor, mAccent, mPlate, mPlateAccent, mHandle;
+    private int mSurface, mSurfaceHigh, mOnSurface, mOnVariant, mMenuColor, mDock, mDockStroke, mAccent, mPlate, mPlateAccent, mHandle;
     private int mTop, mBottom;
 
     // Medidas en píxeles.
-    private float mIcon, mCellW, mGridLeft, mGridTop, mRowH, mDotsY, mDockY, mPillY, mPillSide;
+    private float mIcon, mCellW, mGridLeft, mGridTop, mRowH, mDotsY, mDockY, mDockSide, mHomeBottom;
     private int mRows;
     // El cajón tiene sus propias columnas: en una pantalla ancha caben más.
     private float mDrawerIcon, mDrawerCellW, mDrawerTop, mDrawerRow;
@@ -61,7 +61,6 @@ class HomeView extends View {
     private float mScroll, mFling;
     private long mFlingLast;
     private long mPopupStart;
-    private boolean mTypeWhenOpen;
 
     private String mQuery = "";
     private ArrayList<Apps.App> mShown = new ArrayList<Apps.App>();
@@ -75,7 +74,7 @@ class HomeView extends View {
     private int mPast;
     private Apps.App mPressed;
     private Apps.Item mPressedItem;
-    private boolean mPressedPill, mPressedDate;
+    private boolean mPressedDate;
     private boolean mSwallow;
 
     // Menú de un icono.
@@ -128,8 +127,9 @@ class HomeView extends View {
         mSurfaceHigh = c.getColor(R.color.surface_high);
         mOnSurface = c.getColor(R.color.on_surface);
         mOnVariant = c.getColor(R.color.on_surface_variant);
-        mPill = c.getColor(R.color.pill);
         mMenuColor = c.getColor(R.color.menu);
+        mDock = c.getColor(R.color.dock);
+        mDockStroke = c.getColor(R.color.dock_stroke);
         mAccent = c.getColor(R.color.accent);
         mPlate = c.getColor(R.color.plate);
         mPlateAccent = c.getColor(R.color.plate_accent);
@@ -168,17 +168,18 @@ class HomeView extends View {
         final float grid = Math.min(w - 24 * mDp, Apps.COLUMNS * 150 * mDp);
         mGridLeft = (w - grid) / 2;
         mCellW = grid / Apps.COLUMNS;
-        mPillSide = Math.max(24 * mDp, (w - 600 * mDp) / 2);
-        mPillY = h - mBottom - (12 + 52) * mDp;
+        mHomeBottom = h - mBottom;
         mGridTop = mTop + 84 * mDp;
         final float wide = clamp(mCellW * 2 / 3, 40 * mDp, 84 * mDp);
-        float space = mPillY - 56 * mDp - wide - mGridTop;
+        // Sin buscador en el inicio: el dock baja hasta el margen inferior.
+        float space = mHomeBottom - 73 * mDp - wide - mGridTop;
         final int natural = Math.max(2, Math.min(5, (int) (space / (84 * mDp))));
         final boolean changed = mApps.load(natural);
         // Si la pantalla mengua, las filas ocupadas se aprietan: no se pierde ninguna.
         mRows = Math.max(natural, mApps.rowsUsed());
         mIcon = Math.round(clamp(space / mRows - 28 * mDp, 28 * mDp, wide));
-        mDockY = mPillY - 20 * mDp - mIcon;
+        mDockY = mHomeBottom - (37 * mDp + mIcon);
+        mDockSide = Math.max(8 * mDp, mGridLeft - 8 * mDp);
         mDotsY = mDockY - 22 * mDp;
         space = mDotsY - 14 * mDp - mGridTop;
         mRowH = space / mRows;
@@ -265,7 +266,6 @@ class HomeView extends View {
         mSheetTo = to;
         mSheetStart = 0;
         if (to == 0) {
-            mTypeWhenOpen = false;
             mHost.showSearch(false);
         }
         invalidate();
@@ -326,8 +326,6 @@ class HomeView extends View {
     private void opened() {
         if (mSheetTo != 1 || mSheet != 1) return;
         mHost.showSearch(true);
-        if (mTypeWhenOpen) mHost.typeSearch();
-        mTypeWhenOpen = false;
     }
 
     private float maxScroll() {
@@ -357,6 +355,7 @@ class HomeView extends View {
         if (alpha == 0) return;
         final float up = -mSheet * 60 * mDp;
         final int w = getWidth();
+        drawDock(canvas, alpha, up);
         mText.setShadowLayer(3 * mDp, 0, mDp, shade(0x99000000, alpha));
         mText.setTypeface(mMedium);
         mText.setTextAlign(Paint.Align.LEFT);
@@ -397,8 +396,29 @@ class HomeView extends View {
                 canvas.drawCircle(w / 2f + (p - (pages - 1) / 2f) * 14 * mDp, mDotsY + up, (2.5f + near) * mDp, mPaint);
             }
         }
-        drawPill(canvas, mPillSide, mPillY + up, w - mPillSide, mPressedPill ? mSurfaceHigh : mPill, alpha);
-        canvas.drawText(getContext().getString(R.string.search), mPillSide + 52 * mDp, mPillY + up + 32 * mDp, mText);
+    }
+
+    /** Caja del dock: cristal translúcido con borde suave, al estilo iOS/Material 3. */
+    private void drawDock(Canvas canvas, int alpha, float up) {
+        final float side = mDockSide;
+        final float top = mDockY - 12 * mDp + up;
+        final float bottom = mDockY + mIcon + 12 * mDp + up;
+        final float radius = 28 * mDp;
+        mPaint.setStyle(Paint.Style.FILL);
+        // Sombra ligera: no dependemos de setShadowLayer para las formas.
+        mRect.set(side, top + 4 * mDp, getWidth() - side, bottom + 4 * mDp);
+        mPaint.setColor(shade(0x26000000, alpha));
+        canvas.drawRoundRect(mRect, radius, radius, mPaint);
+        // Fondo de la caja.
+        mRect.set(side, top, getWidth() - side, bottom);
+        mPaint.setColor(shade(mDock, alpha));
+        canvas.drawRoundRect(mRect, radius, radius, mPaint);
+        // Filete que la separa del wallpaper.
+        mPaint.setStyle(Paint.Style.STROKE);
+        mPaint.setStrokeWidth(1.2f * mDp);
+        mPaint.setColor(shade(mDockStroke, alpha));
+        canvas.drawRoundRect(mRect, radius, radius, mPaint);
+        mPaint.setStyle(Paint.Style.FILL);
     }
 
     private void drawRemove(Canvas canvas) {
@@ -645,7 +665,6 @@ class HomeView extends View {
         } else {
             mPressedItem = itemAt(x, y);
             mPressed = mPressedItem == null ? null : mPressedItem.app;
-            mPressedPill = y >= mPillY && y < mPillY + 52 * mDp && x >= mPillSide && x < getWidth() - mPillSide;
             mPressedDate = y > mTop && y < mTop + 68 * mDp;
         }
         if (mPressed != null) postDelayed(mLongPress, LONG_PRESS);
@@ -655,7 +674,6 @@ class HomeView extends View {
         removeCallbacks(mLongPress);
         mPressed = null;
         mPressedItem = null;
-        mPressedPill = false;
         mPressedDate = false;
         mPopupPressed = -1;
     }
@@ -756,9 +774,6 @@ class HomeView extends View {
             if (mPopupPressed >= 0) choose(mPopupRows.get(mPopupPressed));
         } else if (mPressed != null) {
             launch(mPressed);
-        } else if (mPressedPill) {
-            mTypeWhenOpen = true;
-            sheetTo(1);
         } else if (mPressedDate) {
             for (int i = 0; i < mApps.all.size(); i++) {
                 if (mApps.all.get(i).component.getPackageName().equals("com.android.calendar")) launch(mApps.all.get(i));

@@ -5,8 +5,9 @@
     <color name="surface_high">#FF263138</color>
     <color name="on_surface">#FFE4EAEF</color>
     <color name="on_surface_variant">#FFBFC9D1</color>
-    <color name="pill">#E61B252B</color>
     <color name="menu">#FF263138</color>
+    <color name="dock">#CC1B252B</color>
+    <color name="dock_stroke">#33E4EAEF</color>
     <color name="accent">#FF84CFFF</color>
     <color name="plate">#FFE4EAEF</color>
     <color name="plate_accent">#FF3F4B54</color>

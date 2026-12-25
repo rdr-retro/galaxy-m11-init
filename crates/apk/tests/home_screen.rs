@@ -70,14 +70,16 @@ fn drawer_theme_keyboard_and_home_key() {
     run_for(&mut vm, 100);
     assert_eq!(sheet(&mut vm), DARK);
 
-    // Atrás lo cierra. Tocar el buscador lo abre con el teclado.
+    // Atrás lo cierra. El cajón se abre con un gesto y el buscador está en el cajón.
     vm.press_back().unwrap();
     run_for(&mut vm, 600);
     assert_ne!(sheet(&mut vm), DARK);
-    vm.click_at(360, 1410).unwrap();
-    run_for(&mut vm, 900);
-    assert!(vm.keyboard_open());
+    swipe(&mut vm, (360, 1100), (360, 600));
+    run_for(&mut vm, 700);
     assert_eq!(sheet(&mut vm), DARK);
+    vm.click_at(360, 140).unwrap();
+    run_for(&mut vm, 300);
+    assert!(vm.keyboard_open());
 
     // Inicio también lo cierra, aunque ya se esté en el inicio.
     vm.press_home().unwrap();
@@ -87,9 +89,8 @@ fn drawer_theme_keyboard_and_home_key() {
     vm.set_lock_dark(false);
 
     // Tocar una app que aún se está cargando no da error: se abrirá sola.
-    vm.click_at(360, 1410).unwrap();
-    run_for(&mut vm, 900);
-    vm.press_back().unwrap();
+    swipe(&mut vm, (360, 1100), (360, 600));
+    run_for(&mut vm, 700);
     vm.click_at(100, 320).unwrap();
     assert!(vm.framework_log_tail(50).iter().any(|l| l.contains("prueba.nueva se abrirá")), "{:?}", vm.framework_log_tail(20));
 }
