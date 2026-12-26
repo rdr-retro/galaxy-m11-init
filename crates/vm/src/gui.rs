@@ -666,7 +666,7 @@ pub struct RecentItem {
     /// Secondary line: package / activity, as recorded.
     pub detail: String,
     pub icon: Option<GuiImage>,
-    pub preview: Option<GuiImage>,
+    pub preview: Option<std::sync::Arc<GuiImage>>,
     /// True for the activity currently in the foreground.
     pub foreground: bool,
 }

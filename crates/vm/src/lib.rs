@@ -554,7 +554,7 @@ pub(crate) struct RecentTask {
     pub package: String,
     pub descriptor: String,
     pub label: String,
-    pub preview: Option<gui::GuiImage>,
+    pub preview: Option<std::sync::Arc<gui::GuiImage>>,
 }
 
 /// Options/context menu currently open.
@@ -3283,7 +3283,7 @@ impl Vm {
                     let (tw,th)=(180usize,390usize);
                     let mut img=gui::GuiImage::new(tw,th,0xff00_0000);
                     for y in 0..th { for x in 0..tw { img.pixels[y*tw+x]=frame.pixels[(y*frame.height/th)*frame.width+x*frame.width/tw]; } }
-                    task.preview=Some(img);
+                    task.preview=Some(std::sync::Arc::new(img));
                 }
                 }
             }
@@ -3835,7 +3835,7 @@ impl Vm {
                         for y in 0..th { for x in 0..tw {
                             img.pixels[y*tw+x]=prev.pixels[(y*prev.height/th)*prev.width+x*prev.width/tw];
                         }}
-                        task.preview=Some(img);
+                        task.preview=Some(std::sync::Arc::new(img));
                     }
                     }
                     let opening = self.activity_stack.len() > 1;
