@@ -14,6 +14,7 @@ own=(
     "z17-wifi.apk=$assets/wifi.apk"
     "z17-actualizaciones.apk=$assets/actualizaciones.apk"
     "z17-telefono.apk=$assets/telefono.apk"
+    "camera.apk=$assets/camara.apk"
 )
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 file -b "$init" | grep -q "ARM aarch64.*statically linked" || { echo "$init no es aarch64 estático" >&2; exit 1; }

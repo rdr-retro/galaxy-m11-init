@@ -10,6 +10,7 @@ manifiesto y su `build.sh`.
 | `inicio` | Launcher: escritorio y cajón de apps | `es.raul.asteroid.inicio` | `crates/apk/assets/inicio.apk` |
 | `telefono` | Teléfono: teclado para marcar y llamadas recientes | `es.raul.asteroid.telefono` | `crates/apk/assets/telefono.apk` |
 | `wifi` | Pantalla de Wi-Fi | `es.raul.asteroid.wifi` | `crates/apk/assets/wifi.apk` |
+| `camara` | Cámara: píldora de captura y círculo rojo para grabar | `es.raul.asteroid.camara` | `crates/apk/assets/camara.apk` |
 | `cubo` | Cubo 3D de prueba, en C (NDK, solo arm64-v8a) | `es.raul.asteroid.cubo` | `crates/apk/assets/cubo.apk` |
 
 Para recompilar una hacen falta el SDK de Android (plataforma 37) y un JDK:

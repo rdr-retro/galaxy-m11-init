@@ -99,6 +99,15 @@ fn names() -> &'static HashMap<String, String> {
 
 /// Hace que estos DEX, aún sin cargar, usen la cámara de Android 17.
 pub fn attach(dexes: &[DexFile]) { for d in dexes { d.rename_types(names().clone()); } }
+
+/// Todas las capas de Android 17 de una vez: el renombre de tipos de un DEX
+/// solo se puede fijar una vez, así que cámara, cuentas y web van juntas.
+pub fn attach_android17(dexes: &[DexFile], web: bool) {
+    let mut all = names().clone();
+    all.extend(crate::accounts17::renames());
+    if web { all.extend(crate::web17::renames()); }
+    for d in dexes { d.rename_types(all.clone()); }
+}
 pub(crate) fn renames() -> HashMap<String, String> { names().clone() }
 
 impl Vm {

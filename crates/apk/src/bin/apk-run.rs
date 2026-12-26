@@ -348,15 +348,9 @@ fn real_main() -> i32 {
     // No se destruye al salir: los hilos nativos de la app siguen usándola
     // hasta que el proceso termina.
     let web = install_paths.iter().any(|p| asteroid_apk::install::has_web_engine(std::path::Path::new(p)));
-    if web && ApiProfile::for_app(apk.manifest.min_sdk, apk.manifest.target_sdk) == ApiProfile::Android17 {
-        asteroid_vm::web17::attach(std::slice::from_ref(&apk.dex));
-        asteroid_vm::web17::attach(&extra_dexes);
-    }
     if ApiProfile::for_app(apk.manifest.min_sdk, apk.manifest.target_sdk) == ApiProfile::Android17 {
-        asteroid_vm::accounts17::attach(std::slice::from_ref(&apk.dex));
-        asteroid_vm::accounts17::attach(&extra_dexes);
-        asteroid_vm::camera::attach(std::slice::from_ref(&apk.dex));
-        asteroid_vm::camera::attach(&extra_dexes);
+        asteroid_vm::camera::attach_android17(std::slice::from_ref(&apk.dex), web);
+        asteroid_vm::camera::attach_android17(&extra_dexes, web);
     }
     let mut vm = std::mem::ManuallyDrop::new(Box::new(Vm::new(apk.dex.clone())));
     if web { vm.enable_web_layer(); }

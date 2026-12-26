@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cámara</string>
+    <string name="photo">Hacer foto</string>
+    <string name="record">Grabar vídeo</string>
+    <string name="no_camera">Sin cámara en este equipo</string>
+    <string name="no_video">El vídeo todavía no funciona</string>
+    <string name="saved">Foto guardada</string>
+    <string name="failed">No se ha podido hacer la foto</string>
+    <string name="settings">Ajustes</string>
+    <string name="mode">Modo</string>
+</resources>
