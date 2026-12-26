@@ -1336,6 +1336,11 @@ fn nav_bar_white_black_buttons_content_above_and_clicks() {
     let what=vm.nav_gesture_up(1512,360,1200,400).unwrap();
     assert!(what.contains("recientes"),"{what}");
     assert!(vm.recents_open());
+    assert!(vm.nav_touch_down(360,1512));
+    std::thread::sleep(std::time::Duration::from_millis(510));
+    assert!(vm.nav_touch_poll().is_some());
+    let _=vm.nav_gesture_up(1512,360,1200,510).unwrap();
+    assert!(vm.recents_open(),"soltar no cierra recientes");
     set_density(1.0);
 }
 
