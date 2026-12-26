@@ -25026,6 +25026,8 @@ impl Vm {
             }
             ("setClickable", _) => {
                 let c = args.get(1).copied().unwrap_or(0) != 0;
+                let class = self.object_class(recv).unwrap_or("Landroid/view/View;").to_string();
+                self.set_obj_field(recv, &class, "view:clickable", "I", c as u32);
                 if let Some(node) = self.find_view_node_mut(recv) {
                     node.clickable = c;
                 }

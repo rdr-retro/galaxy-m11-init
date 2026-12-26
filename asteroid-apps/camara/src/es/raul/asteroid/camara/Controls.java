@@ -22,11 +22,21 @@ final class Controls extends View {
     private String[] cameras = new String[0];
     private int active = -1;
     private int down; // 1 píldora, 2 círculo rojo, 3+n cámara n
+    private boolean recording;
+
+    /** Grabando: el círculo rojo lleva un cuadrado blanco de parar. */
+    void setRecording(boolean recording) {
+        this.recording = recording;
+        invalidate();
+    }
 
     Controls(Context c, Press press) {
         super(c);
         dp = c.getResources().getDisplayMetrics().density;
         this.press = press;
+        // Sin esto el sistema ni nos entrega el toque: la vista no
+        // cuenta como pulsable y la píldora no hacía foto en el M11.
+        setClickable(true);
         setContentDescription(c.getString(R.string.photo));
     }
 
@@ -127,6 +137,11 @@ final class Controls extends View {
         canvas.drawCircle(rx, ry, recordR() + 3 * dp, paint);
         paint.setColor(down == 2 ? 0xFFB3261E : 0xFFE53935);
         canvas.drawCircle(rx, ry, recordR(), paint);
+        if (recording) {
+            float half = 6 * dp;
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawRect(rx - half, ry - half, rx + half, ry + half, paint);
+        }
     }
 
     @Override

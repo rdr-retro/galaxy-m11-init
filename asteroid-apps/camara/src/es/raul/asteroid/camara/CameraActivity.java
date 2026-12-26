@@ -17,6 +17,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.Surface;
@@ -27,6 +28,8 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -49,6 +52,19 @@ public final class CameraActivity extends Activity {
     private TextView settingsButton;
     private String activeId;
     private float dp;
+    // Vídeo: fotogramas JPEG 1280x720 del motor, uno tras otro, en un
+    // AVI Motion JPEG. Sin sonido; el motor no da flujo de vídeo ni hay
+    // codificador H.264 en el sistema, pero esto se reproduce en todo.
+    private int videoW = 1280, videoH = 720;
+    private ImageReader videoReader;
+    private AviMjpeg avi;
+    private File aviFile;
+    private boolean recording;
+    private boolean wantFrame;
+    private long recordStarted;
+    private TextView recordClock;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private Runnable sessionReady;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -62,6 +78,60 @@ public final class CameraActivity extends Activity {
         root.setBackgroundColor(0xFF000000);
         preview = new TextureView(this);
         root.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+        // Franjas de azul oscuro: arriba la barra con «Modo»/«Ajustes»
+        // y abajo la de píldora, rojo y círculos. En horizontal, la
+        // franja de controles es la de la derecha, también azul oscuro.
+        View topBarView = new View(this);
+        topBarView.setBackgroundColor(0xFF0A1F44);
+        root.addView(topBarView, new FrameLayout.LayoutParams(-1, (int) (56 * dp)));
+        View bottomBarView = new View(this);
+        bottomBarView.setBackgroundColor(0xFF0A1F44);
+        root.addView(bottomBarView, new FrameLayout.LayoutParams(-1, (int) (190 * dp),
+                Gravity.BOTTOM));
+        // La imagen en directo en su relación de aspecto, sin estirar:
+        // el sensor da 1440x1080 girado, o sea 3:4 en vertical y 4:3 en
+        // horizontal. Lo que sobra son las franjas de arriba y abajo;
+        // en horizontal, la franja de controles va a la derecha.
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+            int w = r - l, h = b - t;
+            if (w <= 0 || h <= 0) return;
+            boolean land = w > h;
+            int topBar = (int) (56 * dp);
+            int bottomBar = (int) (190 * dp);
+            int rightBar = (int) (190 * dp);
+            FrameLayout.LayoutParams tb = (FrameLayout.LayoutParams) topBarView.getLayoutParams();
+            if (tb.width != w || tb.height != topBar) {
+                tb.width = w; tb.height = topBar;
+                tb.gravity = Gravity.TOP | Gravity.LEFT;
+                topBarView.setLayoutParams(tb);
+            }
+            FrameLayout.LayoutParams bb = (FrameLayout.LayoutParams) bottomBarView.getLayoutParams();
+            int bbW = land ? rightBar : w;
+            int bbH = land ? h - topBar : bottomBar;
+            int bbLeft = land ? w - rightBar : 0;
+            int bbTop = land ? topBar : h - bottomBar;
+            if (bb.width != bbW || bb.height != bbH || bb.leftMargin != bbLeft
+                    || bb.topMargin != bbTop) {
+                bb.width = bbW; bb.height = bbH;
+                bb.leftMargin = bbLeft; bb.topMargin = bbTop;
+                bb.gravity = Gravity.TOP | Gravity.LEFT;
+                bottomBarView.setLayoutParams(bb);
+            }
+            int availW = land ? w - rightBar : w;
+            int availH = h - topBar - (land ? 0 : bottomBar);
+            float aspect = land ? 4f / 3f : 3f / 4f;
+            int pw = availW, ph = Math.round(pw / aspect);
+            if (ph > availH) { ph = availH; pw = Math.round(ph * aspect); }
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) preview.getLayoutParams();
+            int left = (availW - pw) / 2;
+            int top = topBar + (availH - ph) / 2;
+            if (lp.width != pw || lp.height != ph || lp.leftMargin != left || lp.topMargin != top) {
+                lp.width = pw; lp.height = ph;
+                lp.leftMargin = left; lp.topMargin = top;
+                lp.gravity = Gravity.TOP | Gravity.LEFT;
+                preview.setLayoutParams(lp);
+            }
+        });
 
         message = new TextView(this);
         message.setTextColor(0xFFFFFFFF);
@@ -71,7 +141,7 @@ public final class CameraActivity extends Activity {
         root.addView(message, mp);
 
         // Botones píldora pequeños en la barra superior, a la derecha y
-        // colocados horizontalmente: «Modo» morado y «Ajustes» blanco a
+        // colocados horizontalmente: «Ajustes» blanco y «Modo» morado a
         // su derecha, iguales de tamaño y separados por 12 dp. En
         // horizontal quedan arriba a la derecha, por encima de los
         // controles girados de ese lado y sin superponerse con ellos.
@@ -87,9 +157,8 @@ public final class CameraActivity extends Activity {
         modeButton.setBackground(modeBg);
         FrameLayout.LayoutParams mpill = new FrameLayout.LayoutParams(
                 (int) (68 * dp), (int) (28 * dp), Gravity.TOP | Gravity.RIGHT);
-        // 12 dp de margen derecho para «Ajustes», 68 dp suyos y 12 dp de
-        // hueco entre ambos: «Modo» queda justo a su izquierda.
-        mpill.rightMargin = (int) (92 * dp);
+        // «Modo» a la derecha del todo, con 12 dp de margen derecho.
+        mpill.rightMargin = (int) (12 * dp);
         mpill.topMargin = (int) (12 * dp);
         root.addView(modeButton, mpill);
 
@@ -105,7 +174,9 @@ public final class CameraActivity extends Activity {
         settingsButton.setBackground(pillBg);
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(
                 (int) (68 * dp), (int) (28 * dp), Gravity.TOP | Gravity.RIGHT);
-        sp.rightMargin = (int) (12 * dp);
+        // 12 dp de margen derecho para «Modo», 68 dp suyos y 12 dp de
+        // hueco entre ambos: «Ajustes» queda justo a su izquierda.
+        sp.rightMargin = (int) (92 * dp);
         sp.topMargin = (int) (12 * dp);
         root.addView(settingsButton, sp);
 
@@ -135,7 +206,7 @@ public final class CameraActivity extends Activity {
 
         // Panel honesto de modos: Foto funciona; el vídeo todavía no.
         modePanel = new TextView(this);
-        modePanel.setText("Modo\n\n● Foto\n○ Vídeo: todavía no funciona\n\nToca aquí para cerrar");
+        modePanel.setText("Modo\n\n● Foto\n● Vídeo: círculo rojo, AVI 1280×720 sin sonido\n\nToca aquí para cerrar");
         modePanel.setTextColor(0xFFFFFFFF);
         modePanel.setTextSize(16);
         modePanel.setPadding((int) (20 * dp), (int) (16 * dp), (int) (20 * dp), (int) (16 * dp));
@@ -156,12 +227,24 @@ public final class CameraActivity extends Activity {
         });
         modePanel.setOnClickListener(v -> modePanel.setVisibility(View.GONE));
 
+        recordClock = new TextView(this);
+        recordClock.setTextColor(0xFFFFFFFF);
+        recordClock.setTextSize(15);
+        recordClock.setGravity(Gravity.CENTER);
+        GradientDrawable clockBg = new GradientDrawable();
+        clockBg.setColor(0xCCE53935);
+        clockBg.setCornerRadius(999 * dp);
+        recordClock.setBackground(clockBg);
+        recordClock.setVisibility(View.GONE);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(
+                (int) (92 * dp), (int) (28 * dp), Gravity.TOP | Gravity.LEFT);
+        cp.leftMargin = (int) (12 * dp);
+        cp.topMargin = (int) (12 * dp);
+        root.addView(recordClock, cp);
+
         controls = new Controls(this, new Controls.Press() {
             @Override public void photo() { takePhoto(); }
-            @Override public void record() {
-                // El vídeo aún no está en el sistema: se dice, no se finge.
-                Toast.makeText(CameraActivity.this, R.string.no_video, Toast.LENGTH_SHORT).show();
-            }
+            @Override public void record() { toggleRecord(); }
             @Override public void camera(int index) { switchTo(index); }
         });
         // Controles a pantalla completa: en vertical van abajo y en
@@ -174,6 +257,7 @@ public final class CameraActivity extends Activity {
         settingsButton.bringToFront();
         settingsPanel.bringToFront();
         modePanel.bringToFront();
+        recordClock.bringToFront();
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
@@ -199,9 +283,11 @@ public final class CameraActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (recording) stopRecord();
         if (session != null) { session.close(); session = null; }
         if (device != null) { device.close(); device = null; }
         if (reader != null) { reader.close(); reader = null; }
+        if (videoReader != null) { videoReader.close(); videoReader = null; }
         if (thread != null) { thread.quitSafely(); thread = null; }
         super.onPause();
     }
@@ -273,12 +359,16 @@ public final class CameraActivity extends Activity {
                 + "Cámara activa: " + active + "\n"
                 + "Foto: 4208 × 3120, se guarda en DCIM/Camera\n"
                 + "Vista previa: 1440 × 1080\n"
-                + "Vídeo: todavía no funciona\n\n"
+                + "Vídeo: AVI Motion JPEG 1280×720, sin sonido, en DCIM/Camera\n\n"
                 + "Toca aquí para cerrar");
     }
 
     /** Tocar un círculo: cierra la cámara de ahora y abre la elegida. */
     private void switchTo(int index) {
+        if (recording) {
+            Toast.makeText(this, R.string.recording, Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (index < 0 || index >= ids.length || ids[index].equals(activeId)) return;
         if (session != null) { session.close(); session = null; }
         if (device != null) { device.close(); device = null; }
@@ -286,12 +376,14 @@ public final class CameraActivity extends Activity {
         open(ids[index]);
     }
 
-    private void start() {
+    private void start() { start(reader); }
+
+    private void start(ImageReader target) {
         try {
             SurfaceTexture texture = preview.getSurfaceTexture();
             texture.setDefaultBufferSize(1440, 1080);
             Surface surface = new Surface(texture);
-            device.createCaptureSession(Arrays.asList(surface, reader.getSurface()),
+            device.createCaptureSession(Arrays.asList(surface, target.getSurface()),
                     new CameraCaptureSession.StateCallback() {
                         @Override public void onConfigured(CameraCaptureSession s) {
                             session = s;
@@ -300,6 +392,9 @@ public final class CameraActivity extends Activity {
                                         device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                                 b.addTarget(surface);
                                 s.setRepeatingRequest(b.build(), null, handler);
+                                Runnable ready = sessionReady;
+                                sessionReady = null;
+                                if (ready != null) handler.post(ready);
                             } catch (CameraAccessException e) { failed(); }
                         }
                         @Override public void onConfigureFailed(CameraCaptureSession s) { failed(); }
@@ -308,6 +403,10 @@ public final class CameraActivity extends Activity {
     }
 
     private void takePhoto() {
+        if (recording) {
+            Toast.makeText(this, R.string.recording, Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (device == null || session == null) {
             Toast.makeText(this, R.string.no_camera, Toast.LENGTH_SHORT).show();
             return;
@@ -316,8 +415,169 @@ public final class CameraActivity extends Activity {
             CaptureRequest.Builder b =
                     device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             b.addTarget(reader.getSurface());
-            session.capture(b.build(), null, handler);
+            session.capture(b.build(), new CameraCaptureSession.CaptureCallback() {
+                @Override public void onCaptureFailed(CameraCaptureSession s,
+                        CaptureRequest request,
+                        android.hardware.camera2.CaptureFailure failure) { failed(); }
+            }, handler);
         } catch (CameraAccessException e) { failed(); }
+    }
+
+    /** 1280x720 si el sensor lo da; si no, el JPEG más parecido sin pasar de ahí. */
+    private void chooseVideoSize() {
+        videoW = 1280; videoH = 720;
+        try {
+            CameraManager m = (CameraManager) getSystemService(CAMERA_SERVICE);
+            if (m == null || activeId == null) return;
+            android.hardware.camera2.params.StreamConfigurationMap map = m
+                    .getCameraCharacteristics(activeId)
+                    .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            if (map == null) return;
+            android.util.Size best = null;
+            for (android.util.Size z : map.getOutputSizes(ImageFormat.JPEG)) {
+                if (z.getWidth() > 1280 || z.getHeight() > 720) continue;
+                if (best == null || z.getWidth() * z.getHeight()
+                        > best.getWidth() * best.getHeight()) best = z;
+            }
+            if (best != null) { videoW = best.getWidth(); videoH = best.getHeight(); }
+        } catch (Exception ignored) { }
+    }
+
+    /** Círculo rojo: empieza o para la grabación de vídeo. */
+    private void toggleRecord() {
+        if (recording) { stopRecord(); return; }
+        if (device == null || session == null) {
+            Toast.makeText(this, R.string.no_camera, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            aviFile = new File(getCacheDir(), "video-" + System.currentTimeMillis() + ".avi");
+            chooseVideoSize();
+            avi = new AviMjpeg(aviFile, videoW, videoH);
+        } catch (Exception e) { failed(); return; }
+        recording = true;
+        recordStarted = System.currentTimeMillis();
+        controls.setRecording(true);
+        recordClock.setText("● 00:00");
+        recordClock.setVisibility(View.VISIBLE);
+        ui.postDelayed(clockTick, 500);
+        // Sesión nueva con el lector de vídeo: el motor pasa a dar
+        // fotogramas JPEG de 1280x720 en vez de la foto grande.
+        if (session != null) { session.close(); session = null; }
+        videoReader = ImageReader.newInstance(videoW, videoH, ImageFormat.JPEG, 4);
+        videoReader.setOnImageAvailableListener(r -> videoFrame(r.acquireNextImage()), handler);
+        sessionReady = this::requestFrame;
+        start(videoReader);
+    }
+
+    private final Runnable clockTick = new Runnable() {
+        @Override public void run() {
+            if (!recording) return;
+            long s = (System.currentTimeMillis() - recordStarted) / 1000;
+            recordClock.setText(String.format("● %02d:%02d", s / 60, s % 60));
+            ui.postDelayed(this, 500);
+        }
+    };
+
+    /** Pide el siguiente fotograma; uno cada vez, sin saturar el motor. */
+    private void requestFrame() {
+        if (!recording || device == null || session == null || videoReader == null) return;
+        if (wantFrame) return;
+        wantFrame = true;
+        try {
+            CaptureRequest.Builder b =
+                    device.createCaptureRequest(CameraDevice.TEMPLATE_VIDEO_SNAPSHOT);
+            b.addTarget(videoReader.getSurface());
+            // Que el JPEG salga ya girado como se ve, no de lado.
+            Integer turn = null;
+            try {
+                CameraManager m = (CameraManager) getSystemService(CAMERA_SERVICE);
+                if (m != null && activeId != null) {
+                    turn = m.getCameraCharacteristics(activeId)
+                            .get(CameraCharacteristics.SENSOR_ORIENTATION);
+                }
+            } catch (Exception ignored) { }
+            boolean land = preview.getWidth() > preview.getHeight();
+            if (turn != null) b.set(CaptureRequest.JPEG_ORIENTATION, land ? 0 : turn);
+            session.capture(b.build(), new CameraCaptureSession.CaptureCallback() {
+                @Override public void onCaptureFailed(CameraCaptureSession s,
+                        CaptureRequest request,
+                        android.hardware.camera2.CaptureFailure failure) {
+                    wantFrame = false;
+                    if (recording && handler != null) handler.postDelayed(
+                            CameraActivity.this::requestFrame, 200);
+                }
+            }, handler);
+        } catch (Exception e) {
+            wantFrame = false;
+            if (recording && handler != null) handler.postDelayed(this::requestFrame, 200);
+        }
+    }
+
+    private void videoFrame(Image image) {
+        if (image == null) return;
+        try {
+            ByteBuffer buffer = image.getPlanes()[0].getBuffer();
+            byte[] jpeg = new byte[buffer.remaining()];
+            buffer.get(jpeg);
+            if (recording && avi != null) avi.frame(jpeg);
+        } catch (Exception e) {
+            // Un fotograma perdido no mata la grabación.
+        } finally {
+            image.close();
+            wantFrame = false;
+            if (recording && handler != null) {
+                // Tope de unas 15 imágenes por segundo: el JPEG del
+                // motor manda, y el teléfono no tiene que cocerse.
+                handler.postDelayed(this::requestFrame, 40);
+            }
+        }
+    }
+
+    /** Para, cierra el AVI y lo guarda en DCIM/Camera. */
+    private void stopRecord() {
+        if (!recording) return;
+        recording = false;
+        wantFrame = false;
+        controls.setRecording(false);
+        recordClock.setVisibility(View.GONE);
+        AviMjpeg done = avi;
+        File file = aviFile;
+        avi = null;
+        aviFile = null;
+        // De vuelta a la sesión de foto grande.
+        if (session != null) { session.close(); session = null; }
+        if (videoReader != null) { videoReader.close(); videoReader = null; }
+        if (device != null) start(reader);
+        new Thread(() -> {
+            try {
+                int frames = done == null ? 0 : done.close();
+                if (frames < 2 || file == null) {
+                    if (file != null) file.delete();
+                    runOnUiThread(() -> Toast.makeText(this, R.string.failed,
+                            Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Video.Media.DISPLAY_NAME,
+                        "ASTEROID_" + System.currentTimeMillis() + ".avi");
+                values.put(MediaStore.Video.Media.MIME_TYPE, "video/x-msvideo");
+                values.put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/Camera");
+                Uri uri = getContentResolver().insert(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) { failed(); return; }
+                try (FileInputStream in = new FileInputStream(file);
+                     OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) { failed(); return; }
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                file.delete();
+                runOnUiThread(() -> Toast.makeText(this, R.string.video_saved,
+                        Toast.LENGTH_SHORT).show());
+            } catch (Exception e) { failed(); }
+        }).start();
     }
 
     private void save(Image image) {

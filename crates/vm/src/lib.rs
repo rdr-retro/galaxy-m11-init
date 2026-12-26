@@ -4520,15 +4520,20 @@ impl Vm {
                     "mOnTouchListener",
                     "Landroid/view/View$OnTouchListener;",
                 );
-                if click != 0 || touch != 0 {
+                // setClickable antes de entrar en el árbol (constructor
+                // de una vista propia) también cuenta: sin esto, la
+                // píldora de la cámara no recibía el toque en el M11.
+                let hclass = self.object_class(h).unwrap_or("Landroid/view/View;").to_string();
+                let clickable = self.obj_field(h, &hclass, "view:clickable", "I");
+                if click != 0 || touch != 0 || clickable != 0 {
                     sync.push((h, click, touch));
                 }
             }
             for (h, click, touch) in sync {
                 if let Some(node) = self.find_view_node_mut(h) {
+                    node.clickable = true;
                     if click != 0 {
                         node.on_click_listener = click;
-                        node.clickable = true;
                     }
                     if touch != 0 {
                         node.on_touch_listener = touch;
@@ -4696,11 +4701,16 @@ impl Vm {
             // Android order: OnTouchListener DOWN/UP first; a
             // consumed touch suppresses the click.
             let mut consumed = false;
+            // El evento va en coordenadas de la vista, no de la pantalla:
+            // con la barra de estado encima, un botón abajo recibía el
+            // toque desplazado y no acertaba (cámara: píldora y rojo).
+            let (lx, ly) = self.content_view.as_ref()
+                .and_then(|root| gui::point_in(root, hit.view, x, y)).unwrap_or((x, y));
             for action in [0u32, 1u32] {
                 let ev = self.alloc_object("Landroid/view/MotionEvent;")?;
                 self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mAction", "I", action);
-                self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mX", "F", (x as f32).to_bits());
-                self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mY", "F", (y as f32).to_bits());
+                self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mX", "F", (lx as f32).to_bits());
+                self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mY", "F", (ly as f32).to_bits());
                 let out = self.call_instance(
                     hit.on_touch_listener,
                     "onTouch",
@@ -4738,11 +4748,13 @@ impl Vm {
                 }).unwrap_or(false);
                 if !overrides { continue; }
                 let mut consumed = false;
+                let (lx, ly) = self.content_view.as_ref()
+                    .and_then(|root| gui::point_in(root, target, x, y)).unwrap_or((x, y));
                 for action in [0u32, 1u32] {
                     let ev = self.alloc_object("Landroid/view/MotionEvent;")?;
                     self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mAction", "I", action);
-                    self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mX", "F", (x as f32).to_bits());
-                    self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mY", "F", (y as f32).to_bits());
+                    self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mX", "F", (lx as f32).to_bits());
+                    self.set_obj_field(ev, "Landroid/view/MotionEvent;", "mY", "F", (ly as f32).to_bits());
                     let out = self.call_instance(target, "onTouchEvent",
                         "(Landroid/view/MotionEvent;)Z", &[target, ev])?;
                     if matches!(out, Outcome::ReturnInt(v) if v != 0) { consumed = true; }
