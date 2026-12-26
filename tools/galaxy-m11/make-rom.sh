@@ -45,11 +45,12 @@ cp "$init" "$work/system/android2rust-init"
 cp "$here/restore-boot.sh" "$work/system/restore-boot.sh"
 cp "$launcher" "$work/system/apps/launcher.apk"
 cp "$market" "$work/system/apps/market2.apk"
+cp "$here/../../crates/apk/assets/camara.apk" "$work/system/apps/camera.apk"
 for apk in "$@"; do
     name=$(basename "$apk" | tr 'A-Z ' 'a-z-')
     case "$name" in
         browser-4.0.2.apk) name=browser.apk ;;
-        camera-4.0.2.apk) name=camera.apk ;;
+        camera-4.0.2.apk|camera.apk|camera2.apk|camera2-17.apk|z17-camera2.apk|camara.apk) continue ;;
     esac
     [ ! -e "$work/system/apps/$name" ] || { echo "APK duplicado: $name" >&2; exit 1; }
     if [ -d "$apk" ]; then

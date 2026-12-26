@@ -11,6 +11,8 @@ import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.TotalCaptureResult;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.Uri;
@@ -39,7 +41,9 @@ public final class CameraActivity extends Activity {
     private TextureView preview;
     private TextView message;
     private CameraDevice device;
-    private CameraCaptureSession session;
+    private volatile CameraCaptureSession session;
+    private volatile PhotoFocus focus;
+    private int[] afModes;
     private ImageReader reader;
     private HandlerThread thread;
     private Handler handler;
@@ -57,6 +61,33 @@ public final class CameraActivity extends Activity {
     // codificador H.264 en el sistema, pero esto se reproduce en todo.
     private int videoW = 1280, videoH = 720;
     private ImageReader videoReader;
+    private HardwareVideo selected, encoder;
+    private Surface encoderInput;
+    private String selectedCamera;
+
+    private void videoMode(boolean next) {
+        if (recording) return;
+        HardwareVideo[] options = null;
+        try {
+            CameraManager manager = (CameraManager)getSystemService(CAMERA_SERVICE);
+            if (activeId != null) options = HardwareVideo.options(manager.getCameraCharacteristics(activeId));
+        } catch (Exception | LinkageError unavailable) {
+            android.util.Log.w("Camara","MediaCodec no disponible");
+        }
+        if (activeId == null || !activeId.equals(selectedCamera)) selected = null;
+        selectedCamera = activeId;
+        int count = options == null ? 0 : options.length;
+        int index = count;
+        for (int i=0; i<count; i++)
+            if (selected != null && selected.width == options[i].width && selected.height == options[i].height) index=i;
+        if (next) index=(index+1)%(count+1);
+        selected = index<count ? options[index] : null;
+        String format = selected == null ? "AVI · MJPEG" : "MP4 · H.264 hardware · "+selected.width+"×"+selected.height;
+        modePanel.setText("Vídeo sin sonido\\n\\n"+format+"\\n\\n"+
+                (count==0 ? "H.264 por hardware no disponible" : "Toca aquí para cambiar formato o tamaño")+
+                "\\nModo para cerrar");
+    }
+
     private AviMjpeg avi;
     private File aviFile;
     private boolean recording;
@@ -204,9 +235,7 @@ public final class CameraActivity extends Activity {
         });
         settingsPanel.setOnClickListener(v -> settingsPanel.setVisibility(View.GONE));
 
-        // Panel honesto de modos: Foto funciona; el vídeo todavía no.
         modePanel = new TextView(this);
-        modePanel.setText("Modo\n\n● Foto\n● Vídeo: círculo rojo, AVI 1280×720 sin sonido\n\nToca aquí para cerrar");
         modePanel.setTextColor(0xFFFFFFFF);
         modePanel.setTextSize(16);
         modePanel.setPadding((int) (20 * dp), (int) (16 * dp), (int) (20 * dp), (int) (16 * dp));
@@ -221,11 +250,13 @@ public final class CameraActivity extends Activity {
         mpp.topMargin = (int) (56 * dp);
         root.addView(modePanel, mpp);
         modeButton.setOnClickListener(v -> {
+            if (recording) return;
+            videoMode(false);
             boolean show = modePanel.getVisibility() != View.VISIBLE;
             settingsPanel.setVisibility(View.GONE);
             modePanel.setVisibility(show ? View.VISIBLE : View.GONE);
         });
-        modePanel.setOnClickListener(v -> modePanel.setVisibility(View.GONE));
+        modePanel.setOnClickListener(v -> videoMode(true));
 
         recordClock = new TextView(this);
         recordClock.setTextColor(0xFFFFFFFF);
@@ -284,7 +315,7 @@ public final class CameraActivity extends Activity {
     @Override
     protected void onPause() {
         if (recording) stopRecord();
-        if (session != null) { session.close(); session = null; }
+        closeSession();
         if (device != null) { device.close(); device = null; }
         if (reader != null) { reader.close(); reader = null; }
         if (videoReader != null) { videoReader.close(); videoReader = null; }
@@ -316,6 +347,8 @@ public final class CameraActivity extends Activity {
                     if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) { id = each; break; }
                 }
             }
+            afModes = manager.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
             activeId = id;
             final String chosen = id;
             // Un círculo por cámara detectada: F la frontal, número las demás.
@@ -359,7 +392,7 @@ public final class CameraActivity extends Activity {
                 + "Cámara activa: " + active + "\n"
                 + "Foto: 4208 × 3120, se guarda en DCIM/Camera\n"
                 + "Vista previa: 1440 × 1080\n"
-                + "Vídeo: AVI Motion JPEG 1280×720, sin sonido, en DCIM/Camera\n\n"
+                + "Vídeo sin sonido en DCIM/Camera · Formatos en Modo\n\n"
                 + "Toca aquí para cerrar");
     }
 
@@ -370,36 +403,61 @@ public final class CameraActivity extends Activity {
             return;
         }
         if (index < 0 || index >= ids.length || ids[index].equals(activeId)) return;
-        if (session != null) { session.close(); session = null; }
+        closeSession();
         if (device != null) { device.close(); device = null; }
         if (reader != null) { reader.close(); reader = null; }
         open(ids[index]);
+    }
+
+    private void closeSession() {
+        CameraCaptureSession previous = session;
+        session = null;
+        focus = null;
+        if (previous != null) previous.close();
     }
 
     private void start() { start(reader); }
 
     private void start(ImageReader target) {
         try {
+            final Surface input = encoderInput;
+            final boolean video = input != null || target == videoReader;
+            final CameraDevice camera = device;
             SurfaceTexture texture = preview.getSurfaceTexture();
-            texture.setDefaultBufferSize(1440, 1080);
+            if (input != null) texture.setDefaultBufferSize(encoder.width, encoder.height);
+            else texture.setDefaultBufferSize(1440, 1080);
             Surface surface = new Surface(texture);
-            device.createCaptureSession(Arrays.asList(surface, target.getSurface()),
+            device.createCaptureSession(Arrays.asList(surface, input != null ? input : target.getSurface()),
                     new CameraCaptureSession.StateCallback() {
                         @Override public void onConfigured(CameraCaptureSession s) {
-                            session = s;
+                            if (device != camera || input != encoderInput || target != (video ? videoReader : reader)) {
+                                s.close();
+                                return;
+                            }
                             try {
                                 CaptureRequest.Builder b =
-                                        device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                                        camera.createCaptureRequest(video ? CameraDevice.TEMPLATE_RECORD
+                                                : CameraDevice.TEMPLATE_PREVIEW);
+                                int mode = focusMode(afModes, video);
+                                if (mode >= 0) b.set(CaptureRequest.CONTROL_AF_MODE, mode);
                                 b.addTarget(surface);
+                                if (input != null) b.addTarget(input);
                                 s.setRepeatingRequest(b.build(), null, handler);
+                                focus = video ? null : new PhotoFocus(s, b, mode, target.getSurface());
+                                session = s;
                                 Runnable ready = sessionReady;
                                 sessionReady = null;
                                 if (ready != null) handler.post(ready);
-                            } catch (CameraAccessException e) { failed(); }
+                            } catch (CameraAccessException | RuntimeException e) { sessionFailure(input); }
                         }
-                        @Override public void onConfigureFailed(CameraCaptureSession s) { failed(); }
+                        @Override public void onConfigureFailed(CameraCaptureSession s) { sessionFailure(input); }
                     }, handler);
-        } catch (CameraAccessException e) { failed(); }
+        } catch (CameraAccessException | RuntimeException e) { sessionFailure(encoderInput); }
+    }
+
+    private void sessionFailure(Surface input) {
+        if (input == null) { failed(); return; }
+        ui.post(() -> { if (encoderInput == input) stopRecord(); });
     }
 
     private void takePhoto() {
@@ -411,16 +469,105 @@ public final class CameraActivity extends Activity {
             Toast.makeText(this, R.string.no_camera, Toast.LENGTH_SHORT).show();
             return;
         }
-        try {
-            CaptureRequest.Builder b =
-                    device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
-            b.addTarget(reader.getSurface());
-            session.capture(b.build(), new CameraCaptureSession.CaptureCallback() {
-                @Override public void onCaptureFailed(CameraCaptureSession s,
-                        CaptureRequest request,
-                        android.hardware.camera2.CaptureFailure failure) { failed(); }
-            }, handler);
-        } catch (CameraAccessException e) { failed(); }
+        PhotoFocus current = focus;
+        if (current != null) handler.post(current::shoot);
+    }
+
+    static int focusMode(int[] modes, boolean video) {
+        if (modes == null) return -1;
+        int picture = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE;
+        int movie = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO;
+        for (int preferred : new int[]{video ? movie : picture, video ? picture : movie,
+                CaptureRequest.CONTROL_AF_MODE_AUTO}) {
+            for (int mode : modes) if (preferred == mode) return mode;
+        }
+        return -1;
+    }
+
+    /** Una operación por sesión, siempre en el hilo de cámara. */
+    private final class PhotoFocus extends CameraCaptureSession.CaptureCallback {
+        final CameraCaptureSession owner;
+        final CaptureRequest.Builder previewRequest;
+        final Handler worker = handler;
+        final int mode;
+        final Surface output;
+        final Runnable timeout = this::capture;
+        boolean busy, waiting;
+        CaptureRequest still;
+
+        PhotoFocus(CameraCaptureSession owner, CaptureRequest.Builder previewRequest, int mode, Surface output) {
+            this.output = output;
+            this.owner = owner;
+            this.previewRequest = previewRequest;
+            this.mode = mode;
+        }
+
+        void trigger(int action) throws CameraAccessException {
+            previewRequest.set(CaptureRequest.CONTROL_AF_TRIGGER, action);
+            try {
+                owner.capture(previewRequest.build(), null, worker);
+            } finally {
+                previewRequest.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+            }
+        }
+
+        void shoot() {
+            if (owner != session || busy || recording) return;
+            busy = waiting = true;
+            if (mode < 0) { capture(); return; }
+            try {
+                trigger(CaptureRequest.CONTROL_AF_TRIGGER_START);
+                owner.setRepeatingRequest(previewRequest.build(), this, worker);
+                worker.postDelayed(timeout, 1500);
+            } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+                capture();
+            }
+        }
+
+        @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest request,
+                TotalCaptureResult result) {
+            if (owner != session) return;
+            if (request == still) { reset(); return; }
+            if (!waiting) return;
+            Integer state = result.get(CaptureResult.CONTROL_AF_STATE);
+            if (state != null && (state == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
+                    || state == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED)) capture();
+        }
+
+        void capture() {
+            if (!waiting) return;
+            waiting = false;
+            worker.removeCallbacks(timeout);
+            if (owner != session || recording) return;
+            try {
+                CaptureRequest.Builder b = owner.getDevice()
+                        .createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+                if (mode >= 0) b.set(CaptureRequest.CONTROL_AF_MODE, mode);
+                b.addTarget(output);
+                still = b.build();
+                owner.capture(still, this, worker);
+            } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+                reset();
+                if (owner == session) failed();
+            }
+        }
+
+        @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest request,
+                android.hardware.camera2.CaptureFailure failure) {
+            if (owner == session && request == still) { reset(); failed(); }
+        }
+
+        void reset() {
+            busy = false;
+            still = null;
+            if (mode < 0 || owner != session) return;
+            try {
+                trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+                owner.setRepeatingRequest(previewRequest.build(), null, worker);
+            } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+                if (owner == session) failed();
+            }
+        }
     }
 
     /** 1280x720 si el sensor lo da; si no, el JPEG más parecido sin pasar de ahí. */
@@ -451,10 +598,24 @@ public final class CameraActivity extends Activity {
             return;
         }
         try {
-            aviFile = new File(getCacheDir(), "video-" + System.currentTimeMillis() + ".avi");
-            chooseVideoSize();
-            avi = new AviMjpeg(aviFile, videoW, videoH);
-        } catch (Exception e) { failed(); return; }
+            if (activeId == null || !activeId.equals(selectedCamera)) selected = null;
+            aviFile = new File(getCacheDir(), "video-" + System.currentTimeMillis() +
+                    (selected == null ? ".avi" : ".mp4"));
+            if (selected != null) {
+                HardwareVideo current = selected.copy();
+                int degrees = getWindowManager().getDefaultDisplay().getRotation()*90;
+                encoderInput = current.start(aviFile, (current.rotation-degrees+360)%360,
+                        () -> ui.post(() -> { if (encoder == current) stopRecord(); }));
+                encoder = current;
+            } else {
+                chooseVideoSize();
+                avi = new AviMjpeg(aviFile, videoW, videoH);
+            }
+        } catch (Exception | LinkageError e) {
+            if (aviFile != null) aviFile.delete();
+            failed(); return;
+        }
+        modePanel.setVisibility(View.GONE);
         recording = true;
         recordStarted = System.currentTimeMillis();
         controls.setRecording(true);
@@ -463,7 +624,8 @@ public final class CameraActivity extends Activity {
         ui.postDelayed(clockTick, 500);
         // Sesión nueva con el lector de vídeo: el motor pasa a dar
         // fotogramas JPEG de 1280x720 en vez de la foto grande.
-        if (session != null) { session.close(); session = null; }
+        closeSession();
+        if (encoderInput != null) { start(null); return; }
         videoReader = ImageReader.newInstance(videoW, videoH, ImageFormat.JPEG, 4);
         videoReader.setOnImageAvailableListener(r -> videoFrame(r.acquireNextImage()), handler);
         sessionReady = this::requestFrame;
@@ -487,6 +649,8 @@ public final class CameraActivity extends Activity {
         try {
             CaptureRequest.Builder b =
                     device.createCaptureRequest(CameraDevice.TEMPLATE_VIDEO_SNAPSHOT);
+            int mode = focusMode(afModes, true);
+            if (mode >= 0) b.set(CaptureRequest.CONTROL_AF_MODE, mode);
             b.addTarget(videoReader.getSurface());
             // Que el JPEG salga ya girado como se ve, no de lado.
             Integer turn = null;
@@ -534,24 +698,28 @@ public final class CameraActivity extends Activity {
         }
     }
 
-    /** Para, cierra el AVI y lo guarda en DCIM/Camera. */
+    /** Para, cierra el vídeo y lo guarda en DCIM/Camera. */
     private void stopRecord() {
         if (!recording) return;
         recording = false;
         wantFrame = false;
         controls.setRecording(false);
         recordClock.setVisibility(View.GONE);
+        HardwareVideo mp4 = encoder;
+        encoder = null;
+        encoderInput = null;
+        sessionReady = null;
         AviMjpeg done = avi;
         File file = aviFile;
         avi = null;
         aviFile = null;
         // De vuelta a la sesión de foto grande.
-        if (session != null) { session.close(); session = null; }
+        closeSession();
         if (videoReader != null) { videoReader.close(); videoReader = null; }
         if (device != null) start(reader);
         new Thread(() -> {
             try {
-                int frames = done == null ? 0 : done.close();
+                int frames = mp4 != null ? mp4.finish() : done == null ? 0 : done.close();
                 if (frames < 2 || file == null) {
                     if (file != null) file.delete();
                     runOnUiThread(() -> Toast.makeText(this, R.string.failed,
@@ -560,8 +728,8 @@ public final class CameraActivity extends Activity {
                 }
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Video.Media.DISPLAY_NAME,
-                        "ASTEROID_" + System.currentTimeMillis() + ".avi");
-                values.put(MediaStore.Video.Media.MIME_TYPE, "video/x-msvideo");
+                        "ASTEROID_" + System.currentTimeMillis() + (mp4 != null ? ".mp4" : ".avi"));
+                values.put(MediaStore.Video.Media.MIME_TYPE, mp4 != null ? "video/mp4" : "video/x-msvideo");
                 values.put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/Camera");
                 Uri uri = getContentResolver().insert(
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);

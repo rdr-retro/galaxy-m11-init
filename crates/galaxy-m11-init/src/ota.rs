@@ -54,7 +54,13 @@ pub(super) fn relay() {
 pub(super) fn apps(base: &Path) -> Vec<PathBuf> {
     let mut out = if boot_version().is_some() { crate::apks_in(&store().dir(version()).join("apps")) } else { Vec::new() };
     let names: Vec<String> = out.iter().map(|p| crate::apk_name(p)).collect();
-    out.extend(crate::apks_in(base).into_iter().filter(|p| !names.contains(&crate::apk_name(p))));
+    // La ROM base conserva Camera2 para poder volver a una OTA anterior.
+    // La cámara propia de la OTA sustituye también su segundo nombre.
+    let camera = names.iter().any(|name| name == "camera.apk");
+    out.extend(crate::apks_in(base).into_iter().filter(|p| {
+        let name = crate::apk_name(p);
+        !names.contains(&name) && !(camera && name == "z17-camera2.apk")
+    }));
     out
 }
 
