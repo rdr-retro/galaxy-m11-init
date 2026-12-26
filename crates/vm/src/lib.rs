@@ -3059,7 +3059,9 @@ impl Vm {
         self.nav_press=None;
         self.force_render=true;
         let dy=start_y-end_y;
-        if dy>gui::dp(85.0) && elapsed_ms>=280 { return Ok(self.press_recents()); }
+        if dy>gui::dp(85.0) && elapsed_ms>=280 {
+            return Ok(if self.recents_open { "recientes: abiertas".into() } else { self.press_recents() });
+        }
         if dy>gui::dp(35.0) { return self.press_home(); }
         if end_x<gui::dp(55.0) && end_y<start_y-gui::dp(15.0) { return self.press_back(); }
         self.press_home()
