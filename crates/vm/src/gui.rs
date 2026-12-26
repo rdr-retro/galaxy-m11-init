@@ -653,14 +653,8 @@ pub enum NavButton {
 /// Hit-test the navigation bar: three equal zones, back left,
 /// home centre, recents right. None above the bar.
 pub fn nav_hit(x: i32, y: i32, width: i32, height: i32) -> Option<NavButton> {
-    if width <= 0 || y < height - nav_bar_h() || y >= height || x < 0 || x >= width {
-        return None;
-    }
-    Some(match x * 3 / width {
-        0 => NavButton::Back,
-        1 => NavButton::Home,
-        _ => NavButton::Menu,
-    })
+    if width<=0 || x<0 || x>=width || y<height-nav_bar_h() || y>=height {return None;}
+    Some(NavButton::Home)
 }
 
 /// One entry of the recents panel: a real activity the user
@@ -672,6 +666,7 @@ pub struct RecentItem {
     /// Secondary line: package / activity, as recorded.
     pub detail: String,
     pub icon: Option<GuiImage>,
+    pub preview: Option<GuiImage>,
     /// True for the activity currently in the foreground.
     pub foreground: bool,
 }
@@ -720,25 +715,16 @@ pub enum RecentsHit {
 /// The navigation bar itself is not part of the panel (nav_hit
 /// wins there, so recents toggles and back/home still work).
 pub fn recents_hit(x: i32, y: i32, width: i32, height: i32, count: usize) -> Option<RecentsHit> {
-    let _ = x;
-    let _ = width;
-    let panel_top = height - nav_bar_h() - recents_panel_h(count, height);
-    if y >= height - nav_bar_h() {
-        return None;
-    }
-    if y < panel_top {
-        return Some(RecentsHit::Close);
-    }
-    let rows_y = panel_top + recents_header_h();
-    if y < rows_y {
-        return None; // header
-    }
-    let row = ((y - rows_y) / recents_row_h().max(1)) as usize;
-    if row < recents_visible_rows(count, height) {
-        Some(RecentsHit::Row(row))
-    } else {
-        None
-    }
+    if y >= height-nav_bar_h() { return None; }
+    let n=count.min(3) as i32;
+    if n==0 { return Some(RecentsHit::Close); }
+    let gap=dp(8.0); let margin=dp(12.0);
+    let cw=(width-2*margin-gap*(n-1))/n;
+    let top=status_bar_h()+dp(50.0);
+    let ch=(height-nav_bar_h()-status_bar_h()-dp(115.0)).max(dp(150.0));
+    if y<top || y>=top+ch { return Some(RecentsHit::Close); }
+    for i in 0..n { let left=margin+i*(cw+gap); if x>=left && x<left+cw { return Some(RecentsHit::Row(i as usize)); } }
+    Some(RecentsHit::Close)
 }
 
 /// Paint/TextView shadow layer: blurred copy of the text alpha
@@ -7105,7 +7091,12 @@ fn fill_disc(fb: &mut Framebuffer, cx: f32, cy: f32, r: f32, color: u32) {
 /// Navigation bar: the Android 17 SystemUI one (AOSP glyphs),
 /// replacing the Android 2.0 bar.
 pub fn draw_nav_bar(fb: &mut Framebuffer, pressed: Option<NavButton>) {
-    draw_nav_bar_17(fb, pressed)
+    let top = fb.height as i32 - nav_bar_h();
+    let (bg, light) = systemui17::content_tone(fb, top - 1);
+    fb.fill_rect(0, top, fb.width as i32, nav_bar_h(), bg);
+    let w = dp(108.0);
+    let h = dp(if pressed.is_some() { 6.0 } else { 5.0 });
+    systemui17::fill_round(fb, ((fb.width as i32 - w)/2, top + (nav_bar_h()-h)/2, w, h), h/2, if light { 0xff20_2020 } else { 0xfff7_f7f7 });
 }
 
 /// Former Android 2.0-style navigation bar (kept for reference).
@@ -7153,67 +7144,44 @@ fn draw_nav_bar_android2(fb: &mut Framebuffer, pressed: Option<NavButton>) {
 /// panel, one row per recent activity (icon + label + detail).
 /// Honest empty state when nothing was opened yet.
 pub fn draw_recents(fb: &mut Framebuffer, items: &[RecentItem]) {
-    let width = fb.width as i32;
-    let height = fb.height as i32;
-    let panel_h = recents_panel_h(items.len(), height);
-    let panel_top = height - nav_bar_h() - panel_h;
-    fb.fill_rect(0, 0, width, panel_top, 0x9900_0000);
-    fb.fill_rect(0, panel_top, width, panel_h, 0xfff7_f7f7);
-    fb.fill_rect(0, panel_top, width, dp(2.0).max(1), 0xff99_9999);
-    let title = "Recientes";
-    draw_text(
-        fb,
-        (0, panel_top, width, recents_header_h()),
-        dp(16.0),
-        panel_top + dp(11.0),
-        title,
-        sp(17.0),
-        true,
-        0xff22_2222,
-    );
-    let rows_y = panel_top + recents_header_h();
-    if items.is_empty() {
+    let w = fb.width as i32;
+    let h = fb.height as i32;
+    fb.fill_rect(0, 0, w, h-nav_bar_h(), 0xcc0b_1220);
+    let count = items.len().min(3);
+    if count == 0 {
         let msg = "Sin apps recientes";
-        let tw = measure_text(msg, sp(15.0), false);
-        draw_text(
-            fb,
-            (0, rows_y, width, recents_row_h()),
-            (width - tw) / 2,
-            rows_y + dp(18.0),
-            msg,
-            sp(15.0),
-            false,
-            0xff66_6666,
-        );
+        let tw = measure_text(msg, sp(17.0), false);
+        draw_text(fb, (0, h/2, w, dp(36.0)), (w-tw)/2, h/2, msg, sp(17.0), false, 0xffff_ffff);
         return;
     }
-    for (i, item) in items.iter().take(recents_visible_rows(items.len(), height)).enumerate() {
-        let y = rows_y + i as i32 * recents_row_h();
-        if item.foreground {
-            fb.fill_rect(0, y, width, recents_row_h(), 0xffe3_f0ff);
-        }
-        if i > 0 {
-            fb.fill_rect(dp(72.0), y, width - dp(72.0), 1, 0xffdd_dddd);
-        }
-        // Icon (real package icon when known, else a plain box).
-        let icon_sz = dp(44.0);
-        let icon_x = dp(14.0);
-        let icon_y = y + (recents_row_h() - icon_sz) / 2;
-        match &item.icon {
-            Some(icon) => {
-                icon.blit(fb, (0, y, width, recents_row_h()), icon_x, icon_y, icon_sz, icon_sz);
+    let gap = dp(8.0);
+    let margin = dp(12.0);
+    let card_w = (w-2*margin-gap*(count as i32-1))/count as i32;
+    let card_h = (h-nav_bar_h()-status_bar_h()-dp(115.0)).max(dp(150.0));
+    let top = status_bar_h()+dp(50.0);
+    for (i,item) in items.iter().take(count).enumerate() {
+        let x = margin+i as i32*(card_w+gap);
+        systemui17::fill_round(fb,(x,top,card_w,card_h),dp(18.0),0xfff4_f5f8);
+        if let Some(preview) = &item.preview {
+            let inset=dp(3.0);
+            let pw=card_w-2*inset;
+            let ph=card_h-dp(56.0);
+            preview.blit(fb,(x+inset,top+inset,pw,ph),x+inset,top+inset,pw,ph);
+            // Rounded corners cover the square corners of the preview.
+            for yy in 0..dp(15.0) {
+                for xx in 0..dp(15.0) {
+                    let r=dp(15.0) as f32;
+                    if ((r-xx as f32).powi(2)+(r-yy as f32).powi(2)).sqrt()>r {
+                        fb.fill_rect(x+xx,top+yy,1,1,0xff0b_1220);
+                        fb.fill_rect(x+card_w-1-xx,top+yy,1,1,0xff0b_1220);
+                    }
+                }
             }
-            None => {
-                fb.fill_rect(icon_x, icon_y, icon_sz, icon_sz, 0xffcc_cccc);
-                border(fb, icon_x, icon_y, icon_sz, icon_sz, 0xff99_9999);
-            }
         }
-        let text_x = dp(72.0);
-        let max_w = width - text_x - dp(16.0);
-        let label = truncate_text(&item.label, max_w, sp(16.0), true);
-        draw_text(fb, (text_x, y, max_w, recents_row_h()), text_x, y + dp(10.0), &label, sp(16.0), true, 0xff22_2222);
-        let detail = truncate_text(&item.detail, max_w, sp(12.5), false);
-        draw_text(fb, (text_x, y, max_w, recents_row_h()), text_x, y + dp(34.0), &detail, sp(12.5), false, 0xff77_7777);
+        let icon=dp(24.0);
+        if let Some(img)=&item.icon { img.blit(fb,(x,top+card_h-dp(46.0),card_w,dp(40.0)),x+dp(8.0),top+card_h-dp(43.0),icon,icon); }
+        let label=truncate_text(&item.label,card_w-icon-dp(20.0),sp(14.0),true);
+        draw_text(fb,(x+icon+dp(10.0),top+card_h-dp(46.0),card_w-icon-dp(10.0),dp(40.0)),x+icon+dp(10.0),top+card_h-dp(38.0),&label,sp(14.0),true,0xff22_2222);
     }
 }
 

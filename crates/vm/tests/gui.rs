@@ -1288,10 +1288,8 @@ fn nav_bar_white_black_buttons_content_above_and_clicks() {
     };
     set_density(2.0);
     assert_eq!(nav_bar_h(), 96, "AOSP navigation_bar_height 48dp");
-    assert_eq!(nav_hit(120, 1512, 720, 1560), Some(NavButton::Back));
-    assert_eq!(nav_hit(360, 1512, 720, 1560), Some(NavButton::Home));
-    assert_eq!(nav_hit(600, 1512, 720, 1560), Some(NavButton::Menu));
-    assert_eq!(nav_hit(360, 1431, 720, 1560), None, "encima de la barra no es barra");
+    for x in [120,360,600] { assert_eq!(nav_hit(x,1512,720,1560),Some(NavButton::Home)); }
+    assert_eq!(nav_hit(360,1431,720,1560),None);
 
     let mut root = ViewNode::new("Landroid/widget/LinearLayout;");
     root.layout_width = MATCH_PARENT;
@@ -1302,34 +1300,25 @@ fn nav_bar_white_black_buttons_content_above_and_clicks() {
         &StatusBarState::default(), true, None,
     );
     // Content: below status bar (56), above nav bar (1560-96).
-    assert_eq!(root.bounds.1, 56);
+    assert_eq!(root.bounds.1, 60);
     assert_eq!(root.bounds.1 + root.bounds.3, 1560 - 96, "la barra no tapa la app");
     // Android 17 bar: content colour behind, light AOSP glyphs on a
     // dark app (back, home, menu) in each third.
     let px = |x: usize, y: usize| fb.pixels[y * fb.width + x];
-    assert_eq!(px(10, 1550), 0xff10_2030, "barra del color de la app");
-    assert_eq!(px(710, 1550), 0xff10_2030, "barra del color de la app");
-    for (name, x0, x1) in [("atrás", 0usize, 240usize), ("inicio", 240, 480), ("menú", 480, 720)] {
-        let light = (1464..1560)
-            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-            .filter(|(x, y)| {
-                let p = px(*x, *y);
-                (p >> 16) & 0xff > 200 && (p >> 8) & 0xff > 200 && p & 0xff > 200
-            })
-            .count();
-        assert!(light > 80, "icono claro de {name}: solo {light} píxeles");
-    }
+    assert_eq!(px(10, 1550), px(710,1550));
+
+    assert_ne!(px(360,1512),px(10,1550));
+    assert!((px(360,1512)&0x00ff_ffff)>0x00b0_b0b0,"indicador visible");
 
     // Recents panel geometry: rows above the bar, dim area closes.
     let items = vec![
-        RecentItem { label: "Calculator".into(), detail: "com.android.calculator2".into(), icon: None, foreground: true },
-        RecentItem { label: "Music".into(), detail: "com.android.music".into(), icon: None, foreground: false },
+        RecentItem { label: "Calculator".into(), detail: "com.android.calculator2".into(), icon: None, preview: None, foreground: true },
+        RecentItem { label: "Music".into(), detail: "com.android.music".into(), icon: None, preview: None, foreground: false },
     ];
-    let panel_top = 1560 - 96 - asteroid_vm::gui::recents_panel_h(2, 1560);
-    assert_eq!(recents_hit(360, panel_top + 88 + 10, 720, 1560, 2), Some(RecentsHit::Row(0)));
-    assert_eq!(recents_hit(360, panel_top + 88 + 128 + 10, 720, 1560, 2), Some(RecentsHit::Row(1)));
-    assert_eq!(recents_hit(360, 200, 720, 1560, 2), Some(RecentsHit::Close));
-    assert_eq!(recents_hit(600, 1512, 720, 1560, 2), None, "la barra manda sobre el panel");
+    assert_eq!(recents_hit(180,300,720,1560,2),Some(RecentsHit::Row(0)));
+    assert_eq!(recents_hit(540,300,720,1560,2),Some(RecentsHit::Row(1)));
+    assert_eq!(recents_hit(360,90,720,1560,2),Some(RecentsHit::Close));
+    assert_eq!(recents_hit(600,1512,720,1560,2),None);
     let mut root2 = ViewNode::new("Landroid/widget/LinearLayout;");
     root2.layout_width = MATCH_PARENT;
     root2.layout_height = MATCH_PARENT;
@@ -1337,33 +1326,16 @@ fn nav_bar_white_black_buttons_content_above_and_clicks() {
         &mut root2, 720, 1560, "", None, true, &[], false,
         &StatusBarState::default(), true, Some(&items),
     );
-    assert_eq!(fb2.pixels[1550 * 720 + 10], fb2.pixels[1463 * 720 + 10], "barra visible con recientes abierto");
+    assert_ne!(fb2.pixels[1512 * 720 + 360], fb2.pixels[1550 * 720 + 10], "indicador visible con recientes abierto");
 
-    // VM: the right button is the MENU key; recents open with a
-    // long press on Home (no home action on release); back closes.
-    let mut vm = asteroid_vm::Vm::empty();
-    vm.set_display(720, 1560, 2.0);
+    let mut vm=asteroid_vm::Vm::empty();
+    vm.set_display(720,1560,2.0);
     vm.set_status_bar(true);
     vm.set_nav_bar(true);
-    assert!(vm.recent_items().is_empty());
-    let what = vm.click_at(600, 1512).unwrap().unwrap();
-    assert!(what.contains("menú"), "{what}");
-    assert!(!vm.recents_open());
-    assert!(vm.nav_touch_down(360, 1512));
-    assert!(vm.nav_touch_poll().is_none(), "aún no es pulsación larga");
-    std::thread::sleep(std::time::Duration::from_millis(550));
-    let what = vm.nav_touch_poll().expect("inicio mantenido");
-    assert!(what.contains("recientes"), "{what}");
+    assert!(vm.nav_touch_down(360,1512));
+    let what=vm.nav_gesture_up(1512,360,1200,400).unwrap();
+    assert!(what.contains("recientes"),"{what}");
     assert!(vm.recents_open());
-    let what = vm.nav_touch_up().unwrap().unwrap();
-    assert!(what.contains("soltado"), "{what}");
-    assert!(vm.recents_open(), "soltar no ejecuta inicio");
-    assert!(!vm.nav_touch_down(360, 1400), "fuera de la barra");
-    let what = vm.click_at(120, 1512).unwrap().unwrap();
-    assert!(what.contains("recientes cerrado"), "{what}");
-    assert!(!vm.recents_open());
-    let what = vm.click_at(360, 1512).unwrap().unwrap();
-    assert!(what.contains("home"), "{what}");
     set_density(1.0);
 }
 

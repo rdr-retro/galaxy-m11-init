@@ -61,7 +61,7 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "95" } }
+macro_rules! version { () => { "96" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
@@ -3039,6 +3039,9 @@ fn run_launcher(mut fb: Framebuffer) {
     // Estado del dedo principal.
     let mut press: Option<(f32, f32)> = None; // origen
     let mut nav_held = false;
+    let mut edge_start: Option<(f32,f32)> = None;
+    let mut nav_start = (0.0f32, 0.0f32, std::time::Instant::now());
+    let mut nav_end = (0.0f32, 0.0f32);
     let mut shade_held = false; // dedo en la barra/cortina: sigue al dedo (v92)
     let mut home_held: Option<(f32, f32)> = None; // dedo sobre la barra de navegación
     let mut last: (f32, f32) = (0.0, 0.0);
@@ -3439,16 +3442,35 @@ fn run_launcher(mut fb: Framebuffer) {
                     // mantenido abre las apps recientes.
                     press = None;
                     nav_held = true;
+                    nav_start = (x,y,std::time::Instant::now());
+                    nav_end = (x,y);
                 }
-                TouchEvent::Up(..) | TouchEvent::PrimarySwitch(..) if nav_held => {
+                TouchEvent::Up(x,y) | TouchEvent::PrimarySwitch(x,y) if nav_held => {
                     nav_held = false;
-                    match vm.nav_touch_up() {
+                    let (end_x,end_y)=if x==0.0 && y==0.0 {nav_end} else {(x,y)};
+                    let dy=nav_start.1-end_y;
+                    let action=if dy>35.0*density_for_width(fb.width) {
+                        vm.nav_gesture_up(nav_start.1 as i32,end_x as i32,end_y as i32,nav_start.2.elapsed().as_millis()).map(Some)
+                    } else { vm.nav_touch_up() };
+                    match action {
                         Ok(Some(what)) => log_fast(&format!("navegación: {what}")),
                         Ok(None) => {}
                         Err(e) => log_fast(&format!("navegación bloqueada: {e:?}")),
                     }
                 }
-                TouchEvent::Move(..) if nav_held => {}
+                TouchEvent::Move(x,y) if nav_held => { nav_end=(x,y); }
+                TouchEvent::Down(x,y) if x < 24.0*density_for_width(fb.width) && y>status_h && y<nav_top => {
+                    edge_start=Some((x,y));
+                    press=None;
+                }
+                TouchEvent::Move(..) if edge_start.is_some() => {}
+                TouchEvent::Up(x,y) if edge_start.is_some() => {
+                    let (sx,sy)=edge_start.take().unwrap();
+                    if x-sx>50.0*density_for_width(fb.width) && (y-sy).abs()<130.0*density_for_width(fb.width) {
+                        if let Err(e)=vm.press_back() { log_fast(&format!("atrás bloqueado: {e:?}")); }
+                    } else { let _=vm.click_at(sx as i32,sy as i32); }
+                }
+                TouchEvent::PrimarySwitch(..) if edge_start.is_some() => { edge_start=None; }
                 // La barra de brillo sigue al dedo hasta que se levanta.
                 TouchEvent::Down(x, y) if vm.brightness_touch(0, x as i32, y as i32) => {
                     press = None;

@@ -554,6 +554,7 @@ pub(crate) struct RecentTask {
     pub package: String,
     pub descriptor: String,
     pub label: String,
+    pub preview: Option<gui::GuiImage>,
 }
 
 /// Options/context menu currently open.
@@ -2990,6 +2991,7 @@ impl Vm {
                 package: package.to_string(),
                 descriptor: descriptor.to_string(),
                 label: label.to_string(),
+                preview: None,
             },
         );
         self.recent_tasks.truncate(12);
@@ -3011,6 +3013,7 @@ impl Vm {
                     },
                     detail: r.package.clone(),
                     icon: installed.and_then(|p| p.icon.clone()),
+                    preview: r.preview.clone(),
                     foreground: fg
                         .map(|f| f.package == r.package && f.descriptor == r.descriptor)
                         .unwrap_or(false),
@@ -3050,6 +3053,16 @@ impl Vm {
             }
             None => false,
         }
+    }
+
+    pub fn nav_gesture_up(&mut self, start_y:i32, end_x:i32, end_y:i32, elapsed_ms:u128) -> Result<String,VmError> {
+        self.nav_press=None;
+        self.force_render=true;
+        let dy=start_y-end_y;
+        if dy>gui::dp(85.0) && elapsed_ms>=280 { return Ok(self.press_recents()); }
+        if dy>gui::dp(35.0) { return self.press_home(); }
+        if end_x<gui::dp(55.0) && end_y<start_y-gui::dp(15.0) { return self.press_back(); }
+        self.press_home()
     }
 
     /// While held: Home kept down 500 ms opens the recent apps,
@@ -3264,6 +3277,16 @@ impl Vm {
         self.force_render = true;
         self.recents_open = !self.recents_open;
         if self.recents_open {
+            if let (Some(frame), Some(fg)) = (self.last_frame.as_ref(), self.activity_stack.last()) {
+                if frame.pixels.len() == frame.width*frame.height && frame.width>0 && frame.height>0 {
+                if let Some(task)=self.recent_tasks.iter_mut().find(|r|r.package==fg.package && r.descriptor==fg.descriptor) {
+                    let (tw,th)=(180usize,390usize);
+                    let mut img=gui::GuiImage::new(tw,th,0xff00_0000);
+                    for y in 0..th { for x in 0..tw { img.pixels[y*tw+x]=frame.pixels[(y*frame.height/th)*frame.width+x*frame.width/tw]; } }
+                    task.preview=Some(img);
+                }
+                }
+            }
             self.set_shade_open(false);
         }
         let n = self.recent_tasks.len();
@@ -3805,6 +3828,16 @@ impl Vm {
         if !self.last_foreground.is_empty() && fg != self.last_foreground {
             if let Some(prev) = self.last_frame.take() {
                 if prev.width == width && prev.height == height {
+                    if prev.pixels.len() == width*height && width>0 && height>0 {
+                    if let Some(task) = self.recent_tasks.iter_mut().find(|r| format!("{}/{}",r.package,r.descriptor)==self.last_foreground) {
+                        let (tw, th) = (180usize, 390usize);
+                        let mut img=gui::GuiImage::new(tw,th,0xff00_0000);
+                        for y in 0..th { for x in 0..tw {
+                            img.pixels[y*tw+x]=prev.pixels[(y*prev.height/th)*prev.width+x*prev.width/tw];
+                        }}
+                        task.preview=Some(img);
+                    }
+                    }
                     let opening = self.activity_stack.len() > 1;
                     self.transition = Some((prev, std::time::Instant::now(), opening));
                 }

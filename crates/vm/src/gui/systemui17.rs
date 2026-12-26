@@ -347,7 +347,7 @@ fn raster_vector(fb: &mut Framebuffer, paths: &[(&str, u32)], vw: f32, vh: f32, 
 
 /// Average colour of row `y` (the app content next to a bar) and
 /// whether it is light (then the bar uses dark icons).
-fn content_tone(fb: &mut Framebuffer, y: i32) -> (u32, bool) {
+pub(crate) fn content_tone(fb: &mut Framebuffer, y: i32) -> (u32, bool) {
     let w = fb.width;
     if w == 0 || y < 0 || y as usize >= fb.height {
         return (0xff00_0000, false);
