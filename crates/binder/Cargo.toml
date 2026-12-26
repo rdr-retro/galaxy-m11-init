@@ -3,7 +3,7 @@ name = "asteroid-binder"
 version = "0.1.0"
 edition = "2021"
 description = "Android Binder IPC driver and service manager (Phase 4 of the Android 2.0 -> Rust port)"
-license = "CC-BY-NC-SA-4.0"
+license = "GPL-3.0-only"
 
 [[test]]
 name = "protocol"

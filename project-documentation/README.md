@@ -37,7 +37,7 @@ Older material, in Spanish: `docs/` (one `galaxy-m11-vNN-pasos.md` per ROM,
   device identifies itself as asteroid-rust.
 - **Legal.** Do not commit or publish proprietary apps, the phone's Samsung or
   Qualcomm files, or anything whose licence does not allow it. This repository
-  is public. Credits go in `NOTICE`; our own code is CC BY-NC-SA 4.0.
+  is public. Credits go in `NOTICE`; our own code is GPL-3.0-only.
 - **Private.** No passwords, accounts, phone numbers, network names or MAC
   addresses in code, logs, documents or commits.
 - **The owner installs.** Flashing the phone is done by the owner through TWRP.

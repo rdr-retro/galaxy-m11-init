@@ -3,7 +3,7 @@ name = "asteroid-ota"
 version = "0.1.0"
 edition = "2021"
 description = "Actualizaciones de ASTEROID: formato, firma, descarga y vuelta atrás"
-license = "CC-BY-NC-SA-4.0"
+license = "GPL-3.0-only"
 
 [dependencies]
 ring = "0.17"

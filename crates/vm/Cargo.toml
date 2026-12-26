@@ -3,7 +3,7 @@ name = "asteroid-vm"
 version = "0.1.0"
 edition = "2021"
 description = "Dalvik VM interpreter skeleton in Rust (Android 2.0 port)"
-license = "CC-BY-NC-SA-4.0"
+license = "GPL-3.0-only"
 
 [features]
 default = ["sqlite"]

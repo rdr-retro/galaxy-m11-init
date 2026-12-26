@@ -3,7 +3,7 @@ name = "asteroid-bridge"
 version = "0.1.0"
 edition = "2021"
 description = "ASTEROID bridge: control, screenshots, load times and logs of a device running asteroid-rust (Galaxy M11 over USB, desktop over a local socket)"
-license = "CC-BY-NC-SA-4.0"
+license = "GPL-3.0-only"
 
 [dependencies]
 libc = "0.2"

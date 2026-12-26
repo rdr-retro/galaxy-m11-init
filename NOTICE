@@ -1,19 +1,13 @@
 ASTEROID
 Copyright (c) 2026 Raúl Díaz Gutiérrez y colaboradores de ASTEROID
 
-El código propio de ASTEROID se ofrece bajo la licencia Creative Commons
-Atribución-NoComercial-CompartirIgual 4.0 Internacional (CC BY-NC-SA 4.0).
-Texto completo en LICENSE.
+El código propio de ASTEROID se ofrece bajo la GNU General Public License,
+versión 3.0 exclusivamente (GPL-3.0-only). Texto completo en LICENSE.
+Se permite su uso, modificación y redistribución, también con fines
+comerciales, bajo los términos de esa licencia.
 
-Resumen, que no sustituye a la licencia:
-
-  - Puedes usarlo, estudiarlo, modificarlo y compartirlo gratis.
-  - Debes reconocer la autoría, enlazar la licencia e indicar los cambios.
-  - No puedes usarlo con fines comerciales, seas del tamaño que seas.
-  - Si compartes una versión modificada, debe llevar esta misma licencia, sin
-    añadir condiciones ni medidas técnicas que quiten estos derechos.
-
-Para un uso comercial hay que pedir permiso por escrito a los titulares.
+Las versiones anteriores conservan las licencias bajo las que fueron
+publicadas. Este cambio no revoca los permisos ya concedidos.
 
 MATERIAL DE TERCEROS
 

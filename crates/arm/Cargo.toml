@@ -3,7 +3,7 @@ name = "asteroid-arm"
 version = "0.1.0"
 edition = "2021"
 description = "Traductor dinámico de código ARM64 a x86-64 para las librerías nativas de las apps"
-license = "CC-BY-NC-SA-4.0"
+license = "GPL-3.0-only"
 
 [dependencies]
 libc = "0.2"
