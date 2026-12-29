@@ -560,7 +560,8 @@ pub fn draw_lock_bar(fb: &mut Framebuffer, state: &StatusBarState, dark: bool, c
     }
     // Sin velo sobre la barra: el fondo se ve tal cual (Raul v98).
     if solid { fb.fill_rect(0, 0, w, bar_h, color); }
-    let ink = if dark { DARK.text } else { LIGHT.text };
+    // Sobre el fondo de pantalla, la tinta que se lea; no la del tema.
+    let ink = if !solid && !fb.recorded() { super::systemui17::ink_over(fb, (0, 0, w, bar_h)).0 } else if dark { DARK.text } else { LIGHT.text };
     let size = sp(14.0);
     draw_text(fb, (0, 0, w, bar_h), dp(STATUS_BAR_EDGE_DP), (bar_h - line_height(size)) / 2 + dp(STATUS_BAR_DROP_DP), &host_clock().0, size, true, ink);
     draw_status_icons(fb, state, ink);

@@ -50,7 +50,7 @@ pub(crate) fn rows(out: &mut [u32], w: usize, rows: usize, work: &(dyn Fn(usize,
 
 /// Mezcla dos colores; `t` de 0 a 256.
 #[inline(always)]
-fn lerp(a: u32, b: u32, t: u32) -> u32 {
+pub(crate) fn lerp(a: u32, b: u32, t: u32) -> u32 {
     let s = 256 - t;
     let rb = ((a & 0x00ff_00ff) * s + (b & 0x00ff_00ff) * t + 0x0080_0080) >> 8 & 0x00ff_00ff;
     let g = ((a & 0xff00) * s + (b & 0xff00) * t + 0x8000) >> 8 & 0xff00;
@@ -59,10 +59,10 @@ fn lerp(a: u32, b: u32, t: u32) -> u32 {
 
 /// Una pantalla a 1/4, ya desenfocada.
 #[derive(Clone, Default)]
-struct Blurred { w: usize, h: usize, pixels: Vec<u32> }
+pub(crate) struct Blurred { pub w: usize, pub h: usize, pub pixels: Vec<u32> }
 
 impl Blurred {
-    fn new(src: &[u32], w: usize, h: usize, blur: f32) -> Blurred {
+    pub fn new(src: &[u32], w: usize, h: usize, blur: f32) -> Blurred {
         let (sw, sh) = (w.div_ceil(SMALL), h.div_ceil(SMALL));
         let mut small = vec![0u32; sw * sh];
         rows(&mut small, sw, sh, &|sy, row| for (sx, out) in row.iter_mut().enumerate() {
@@ -341,7 +341,7 @@ fn length(x: f32, y: f32) -> f32 { (x * x + y * y).sqrt() }
 
 fn smooth(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
-fn light_of(p: u32) -> u32 { ((p >> 16 & 255) * 299 + (p >> 8 & 255) * 587 + (p & 255) * 114) / 1000 }
+pub(crate) fn light_of(p: u32) -> u32 { ((p >> 16 & 255) * 299 + (p >> 8 & 255) * 587 + (p & 255) * 114) / 1000 }
 
 /// ¿Es una píldora limpia con desenfoque (tiradores, dock)? Las demás van por
 /// el material general.
@@ -466,22 +466,25 @@ pub(crate) fn shape(fb: &mut Framebuffer, at: (i32, i32), img: &crate::gui::GuiI
     let (x1, y1) = ((at.0 + right + 2).min(w), (at.1 + bottom + 2).min(h));
     let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
     mark("forma caja", &mut t);
-    // Cobertura de la forma, de una vez: alfa pintado a 0..=255.
-    let full: Vec<u32> = (0..256).map(|a| (a * 255 / ink as u32).min(255)).collect();
-    let mut cover = vec![0u32; bw * bh];
-    rows(&mut cover, bw, bh, &|y, row| {
+    // Cobertura de la forma en una fila: alfa pintado a 0..=255.
+    let full: Vec<u8> = (0..256).map(|a| (a * 255 / ink as u32).min(255) as u8).collect();
+    let cover_row = |y: usize, row: &mut [u8]| {
         let iy = y as i32 + y0 - at.1;
         if iy < 0 || iy >= ih { return; }
         let (a, b) = ((at.0 - x0).max(0), (at.0 + iw - x0).min(bw as i32));
         let from = (iy * iw + a + x0 - at.0) as usize;
         for (out, p) in row[a as usize..b as usize].iter_mut().zip(&img.pixels[from..]) { *out = full[(p >> 24) as usize]; }
-    });
-    let cover_at = |x: usize, y: usize| cover[y * bw + x];
+    };
     let mut under = vec![0u32; bw * bh];
     let base = &fb.pixels;
     rows(&mut under, bw, bh, &|y, row| row.copy_from_slice(&base[((y as i32 + y0) * w + x0) as usize..][..bw]));
     let (mut lum, mut n) = (0, 0);
-    for y in (0..bh).step_by(8) { for x in (0..bw).step_by(8) { if cover_at(x, y) > 0 { lum += light_of(under[y * bw + x]); n += 1; } } }
+    let mut one = vec![0u8; bw];
+    for y in (0..bh).step_by(8) {
+        one.fill(0);
+        cover_row(y, &mut one);
+        for x in (0..bw).step_by(8) { if one[x] > 0 { lum += light_of(under[y * bw + x]); n += 1; } }
+    }
     let lift = if lum > n * 153 { -6.0 } else { 22.0 };
     let rim = (bh as f32 * 0.08).clamp(10.0, 30.0);
     let (bend, pull) = (rim * 0.34, 1.0 - 1.0 / 1.30);
@@ -514,40 +517,32 @@ pub(crate) fn shape(fb: &mut Framebuffer, at: (i32, i32), img: &crate::gui::GuiI
         let (from, to) = ((n * band).min(bh), ((n + 1) * band).min(bh));
         if from >= to { return; }
         let (first, end) = (from.saturating_sub(reach), (to + reach).min(bh));
-        // En décimas de píxel: recto 10, en diagonal 14.
-        const FAR: u16 = 20_000;
-        let mut dist = vec![0u16; bw * (end - first)];
-        for y in first..end {
-            let i0 = (y - first) * bw;
-            for (x, c) in cover[y * bw..][..bw].iter().enumerate() {
-                if *c < 128 { continue; }
-                let i = i0 + x;
-                let mut d = FAR;
-                if x > 0 { d = d.min(dist[i - 1] + 10); }
-                if y > first {
-                    d = d.min(dist[i - bw] + 10);
-                    if x > 0 { d = d.min(dist[i - bw - 1] + 14); }
-                    if x + 1 < bw { d = d.min(dist[i - bw + 1] + 14); }
-                }
-                dist[i] = d;
+        let tall = end - first;
+        let mut cover = vec![0u8; bw * tall];
+        for (y, row) in cover.chunks_exact_mut(bw).enumerate() { cover_row(first + y, row); }
+        // En octavos de píxel: recto 8, en diagonal 11; tope, casi 32 px. Lo
+        // que viene de la fila vecina va de golpe; lo del lado, en fila.
+        let mut dist: Vec<u8> = cover.iter().map(|c| if *c >= 128 { 255 } else { 0 }).collect();
+        let near = |row: &mut [u8], next: &[u8]| {
+            for x in [0, bw - 1] { row[x] = row[x].min(next[x].saturating_add(8)); }
+            for (d, n) in row[1..bw - 1].iter_mut().zip(next.windows(3)) {
+                *d = (*d).min(n[1].saturating_add(8)).min(n[0].saturating_add(11)).min(n[2].saturating_add(11));
             }
+        };
+        for y in 0..tall {
+            let (before, row) = dist.split_at_mut(y * bw);
+            let row = &mut row[..bw];
+            if y > 0 { near(row, &before[(y - 1) * bw..]); }
+            let mut last = 255u8;
+            for d in row.iter_mut() { last = (*d).min(last.saturating_add(8)); *d = last; }
         }
-        for y in (first..end).rev() {
-            let i0 = (y - first) * bw;
-            for x in (0..bw).rev() {
-                let i = i0 + x;
-                let mut d = dist[i];
-                if d <= 10 { continue; }
-                if x + 1 < bw { d = d.min(dist[i + 1] + 10); }
-                if y + 1 < end {
-                    d = d.min(dist[i + bw] + 10);
-                    if x + 1 < bw { d = d.min(dist[i + bw + 1] + 14); }
-                    if x > 0 { d = d.min(dist[i + bw - 1] + 14); }
-                }
-                dist[i] = d;
-            }
+        for y in (0..tall).rev() {
+            let (row, after) = dist[y * bw..].split_at_mut(bw);
+            if y + 1 < tall { near(row, &after[..bw]); }
+            let mut last = 255u8;
+            for d in row.iter_mut().rev() { last = (*d).min(last.saturating_add(8)); *d = last; }
         }
-        let limit = (rim * 10.0) as u16;
+        let limit = (rim * 8.0) as u8;
         for y in from..to {
             // SAFETY: cada fila es de una sola franja.
             let out = unsafe { all.part(((y as i32 + y0) * w + x0) as usize, bw) };
@@ -565,14 +560,14 @@ pub(crate) fn shape(fb: &mut Framebuffer, at: (i32, i32), img: &crate::gui::GuiI
                         | deep[1][(p >> 8 & 255) as usize] << 8 | deep[2][(p & 255) as usize];
                     continue;
                 }
-                let cover = cover_at(x, y);
+                let cover = cover[i0 + x] as u32;
                 if cover == 0 { continue; }
-                let at = |x: usize, y: usize| dist[(y - first) * bw + x].min(FAR) as f32;
+                let at = |x: usize, y: usize| dist[(y - first) * bw + x] as f32;
                 let gx = at((x + 1).min(bw - 1), y) - at(x.saturating_sub(1), y);
                 let gy = at(x, (y + 1).min(end - 1)) - at(x, y.saturating_sub(1).max(first));
                 let len = length(gx, gy);
                 let (nx, ny) = if len > 0.01 { (-gx / len, -gy / len) } else { (0.0, -1.0) };
-                let (d, px) = (d as f32 / 10.0, x as f32 + 0.5);
+                let (d, px) = (d as f32 / 8.0, x as f32 + 0.5);
                 let lens = (1.0 - d / rim).clamp(0.0, 1.0).powi(2);
                 let shift = bend * lens;
                 let p = sample(px - (px - cx) * pull - nx * shift, py - (py - cy) * pull - ny * shift);

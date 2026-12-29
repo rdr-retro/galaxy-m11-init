@@ -49,6 +49,12 @@ public class CallButton extends View {
         setContentDescription(mLabel);
     }
 
+    /** El fondo ha cambiado de color: el icono encendido va con él. */
+    void setBack(int color) {
+        mIconOn.setTint(color);
+        if (mOn) invalidate();
+    }
+
     /** Un botón de un solo color, sin nombre debajo. */
     void setSolid(int icon, int label, int color) {
         setAction(icon, label, color);

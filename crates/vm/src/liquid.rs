@@ -94,8 +94,6 @@ thread_local! {
     static STILL: RefCell<std::collections::HashMap<u32, crate::shade_glass::Still>> = Default::default();
     /// Elementos y máscaras de la última línea del registro.
     static LOGGED: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
-    /// El fondo de pantalla a su tamaño, para no copiarlo en cada fotograma.
-    static WALL: RefCell<(usize, usize, Vec<u32>)> = const { RefCell::new((0, 0, Vec::new())) };
 }
 
 /// RAM total en MB desde /proc/meminfo (0 si no se puede leer: el
@@ -418,6 +416,69 @@ pub(crate) fn restore_fg_src(vm: &mut Vm, taken: FgTaken) {
     }
 }
 
+/// Marca de los textos que van directamente sobre el fondo de pantalla: el
+/// sistema les pone tinta clara u oscura según el trozo que tienen detrás
+/// (orden de Raúl 2026-12-29: en el bloqueo no se leían).
+const INK_TAG: &str = "asteroid:auto-ink";
+const INKS: [u32; 2] = [0xffff_ffff, 0xff19_1c1e];
+
+type Ink = (u32, Option<u32>, Vec<(Vec<(String,bool)>, u32)>, [Option<crate::gui::GuiImage>; 4]);
+pub(crate) struct Inked(Vec<Ink>);
+
+/// Cambia la tinta de los textos marcados antes de pintar el árbol.
+pub(crate) fn auto_ink(vm: &mut Vm, w: usize, h: usize) -> Inked {
+    fn walk(node: &mut ViewNode, wall: &[u32], w: usize, out: &mut Inked) {
+        if node.visibility != 0 { return; }
+        if node.tag == INK_TAG && !node.text.is_empty() {
+            let h = wall.len() / w;
+            let b = node.bounds;
+            let (mut sum, mut n) = (0, 0);
+            for iy in 0..4 { for ix in 0..16 {
+                let (x, y) = (b.0 + b.2 * (2 * ix + 1) / 32, b.1 + b.3 * (2 * iy + 1) / 8);
+                if x < 0 || y < 0 || x as usize >= w || y as usize >= h { continue; }
+                sum += crate::shade_glass::light_of(wall[y as usize * w + x as usize]);
+                n += 1;
+            } }
+            let old = node.text_color.unwrap_or(INKS[1]);
+            if n > 0 {
+                let back = sum / n;
+                // Con contraste de sobra se respeta el color que traiga.
+                if crate::shade_glass::light_of(old).abs_diff(back) < 110 {
+                    let new = INKS[(back > 125) as usize];
+                    let saved = node.compound_drawables.clone();
+                    for img in node.compound_drawables.iter_mut().flatten() {
+                        for p in &mut img.pixels {
+                            if *p & 0x00ff_ffff == old & 0x00ff_ffff { *p = *p & 0xff00_0000 | new & 0x00ff_ffff; }
+                        }
+                    }
+                    let states = std::mem::take(&mut node.text_color_states);
+                    out.0.push((node.handle, node.text_color, states, saved));
+                    node.text_color = Some(new);
+                }
+            }
+        }
+        for child in &mut node.children { walk(child, wall, w, out); }
+    }
+    fn wanted(node: &ViewNode) -> bool { node.visibility == 0 && (node.tag == INK_TAG || node.children.iter().any(wanted)) }
+    let mut out = Inked(Vec::new());
+    let Some(root) = vm.content_view.as_mut().filter(|r| wanted(r)) else { return out };
+    if let Some(wall) = crate::gui::wallpaper(w, h) { walk(root, &wall.pixels, w, &mut out); }
+    out
+}
+
+/// Devuelve a cada texto su color: el de la app no ha cambiado.
+pub(crate) fn restore_ink(vm: &mut Vm, Inked(mut saved): Inked) {
+    fn walk(node: &mut ViewNode, saved: &mut Vec<Ink>) {
+        if let Some(i) = saved.iter().position(|(h, ..)| *h == node.handle) {
+            let (_, color, states, images) = saved.swap_remove(i);
+            (node.text_color, node.text_color_states, node.compound_drawables) = (color, states, images);
+        }
+        for child in &mut node.children { walk(child, saved); }
+    }
+    if saved.is_empty() { return; }
+    if let Some(root) = vm.content_view.as_mut() { walk(root, &mut saved); }
+}
+
 /// Disco de icono fg guardado del frame (dock): centro, radio,
 /// alpha del elemento y píxeles originales de su caja.
 struct SavedDisc {
@@ -453,13 +514,8 @@ fn take_fg_discs(pixels: &mut [u32], w: usize, h: usize,
     if discs.is_empty() {
         return Vec::new();
     }
-    let mut wall = WALL.take();
-    if (wall.0, wall.1) != (w, h) {
-        wall = (w, h, Vec::new());
-        crate::gui::wallpaper_frame(w, h, &mut wall.2);
-    }
-    if wall.2.len() != w * h { return Vec::new(); }
-    let wallpaper = &wall.2;
+    let Some(wall) = crate::gui::wallpaper(w, h) else { return Vec::new() };
+    let wallpaper = &wall.pixels;
     let mut saved = Vec::new();
     for (cx, cy, r, alpha) in discs {
         let x0 = ((cx - r).floor() as i32).max(0);
@@ -494,7 +550,6 @@ fn take_fg_discs(pixels: &mut [u32], w: usize, h: usize,
             }
         }
     }
-    WALL.set(wall);
     saved
 }
 

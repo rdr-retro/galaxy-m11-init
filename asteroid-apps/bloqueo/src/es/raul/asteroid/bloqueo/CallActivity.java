@@ -29,13 +29,21 @@ import android.window.OnBackInvokedDispatcher;
  */
 public class CallActivity extends Activity implements SlidingTab.OnTriggerListener {
 
-    /** Mates y oscuros, para que el blanco se lea sobre cualquiera. */
+    /**
+     * Mates y oscuros, para que el blanco se lea sobre cualquiera. El fondo
+     * pasa de uno a otro mientras dura la llamada (orden de Raúl 2026-12-29).
+     */
     private static final int[] BACKGROUNDS = {
         0xFF46594D, 0xFF3E5163, 0xFF594A69, 0xFF6B4848, 0xFF5A573D,
         0xFF2F5A59, 0xFF67495A, 0xFF454E70, 0xFF6E4F39, 0xFF4B4F54,
     };
 
+    /** Lo que tarda en pasar de un color al siguiente. */
+    private static final long FADE = 4000;
+
     private View mRoot;
+    private int mFirst, mBack;
+    private long mFadeStart;
     private TextView mState;
     private SlidingTab mSelector;
     /** Cuándo se descolgó; 0 mientras suena. */
@@ -65,6 +73,36 @@ public class CallActivity extends Activity implements SlidingTab.OnTriggerListen
         }
     };
 
+    private final Runnable mFade = new Runnable() {
+        @Override
+        public void run() {
+            fade();
+            // Entre dos colores hay pocos tonos: más a menudo no se notaría.
+            mRoot.postDelayed(this, 60);
+        }
+    };
+
+    private void fade() {
+        final long at = SystemClock.uptimeMillis() - mFadeStart;
+        final int step = (int) (at / FADE);
+        final int from = BACKGROUNDS[(mFirst + step) % BACKGROUNDS.length];
+        final int to = BACKGROUNDS[(mFirst + step + 1) % BACKGROUNDS.length];
+        final int k = (int) (at % FADE * 256 / FADE);
+        final int rb = ((from & 0xFF00FF) * (256 - k) + (to & 0xFF00FF) * k) >>> 8 & 0xFF00FF;
+        final int g = ((from & 0xFF00) * (256 - k) + (to & 0xFF00) * k) >>> 8 & 0xFF00;
+        final int back = 0xFF000000 | rb | g;
+        if (back == mBack) return;
+        mBack = back;
+        mRoot.setBackgroundColor(back);
+        getWindow().setStatusBarColor(back);
+        getWindow().setNavigationBarColor(back);
+        if (mMute == null) return;
+        mMute.setBack(back);
+        mKeys.setBack(back);
+        mSpeaker.setBack(back);
+        mHold.setBack(back);
+    }
+
     private void showTime() {
         final long s = (SystemClock.elapsedRealtime() - mSince) / 1000;
         final String time = s / 60 + ":" + (s % 60 < 10 ? "0" : "") + s % 60;
@@ -81,10 +119,10 @@ public class CallActivity extends Activity implements SlidingTab.OnTriggerListen
         int pick = (int) (Math.random() * BACKGROUNDS.length);
         if (pick == sLast) pick = (pick + 1) % BACKGROUNDS.length;
         sLast = pick;
-        final int back = BACKGROUNDS[pick];
-        mRoot.setBackgroundColor(back);
-        getWindow().setStatusBarColor(back);
-        getWindow().setNavigationBarColor(back);
+        mFirst = pick;
+        mFadeStart = SystemClock.uptimeMillis();
+        fade();
+        mRoot.postDelayed(mFade, 60);
         mRoot.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
@@ -134,7 +172,7 @@ public class CallActivity extends Activity implements SlidingTab.OnTriggerListen
         mSelector.setOnTriggerListener(this);
 
         mAudio = getSystemService(AudioManager.class);
-        buildControls(back);
+        buildControls(mBack);
         buildKeypad();
         registerReceiver(mReceiver, new IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED),
                 Context.RECEIVER_NOT_EXPORTED);
@@ -273,6 +311,7 @@ public class CallActivity extends Activity implements SlidingTab.OnTriggerListen
     @Override
     protected void onDestroy() {
         mRoot.removeCallbacks(mTick);
+        mRoot.removeCallbacks(mFade);
         unregisterReceiver(mReceiver);
         super.onDestroy();
     }

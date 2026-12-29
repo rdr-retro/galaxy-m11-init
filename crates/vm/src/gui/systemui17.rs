@@ -864,7 +864,7 @@ pub fn draw_shade_17(fb: &mut Framebuffer, width: i32, height: i32, notification
 }
 
 /// Tintas (principal y secundaria) que se leen sobre lo que hay en `r`.
-fn ink_over(fb: &Framebuffer, r: R) -> (u32, u32) {
+pub(super) fn ink_over(fb: &Framebuffer, r: R) -> (u32, u32) {
     let (w, h) = (fb.width as i32, fb.height as i32);
     let (mut sum, mut n) = (0u64, 0u64);
     for iy in 0..6 {

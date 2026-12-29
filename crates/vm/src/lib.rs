@@ -302,6 +302,7 @@ mod gestures17;
 pub mod camera;
 mod liquid;
 pub mod shade_glass;
+mod recents;
 mod dialogs17;
 mod layoutwatch17;
 mod photos17;
@@ -589,7 +590,10 @@ pub(crate) struct RecentTask {
     pub package: String,
     pub descriptor: String,
     pub label: String,
+    /// Su última imagen, a tamaño de tarjeta.
     pub preview: Option<std::sync::Arc<gui::GuiImage>>,
+    /// El fotograma del que sacarla cuando haga falta.
+    pub frame: Option<Arc<gui::Framebuffer>>,
 }
 
 /// Options/context menu currently open.
@@ -1009,6 +1013,7 @@ pub struct Vm {
     nav_press_at: (i32, i32),
     /// Recents panel currently open above the navigation bar.
     recents_open: bool,
+    recents: recents::Recents,
     /// Android 2 power menu (long press on Power) and its choice.
     power_menu: bool,
     power_action: Option<gui::PowerAction>,
@@ -1478,6 +1483,7 @@ impl Vm {
             nav_press: None,
             nav_press_at: (0, 0),
             recents_open: false,
+            recents: Default::default(),
             power_menu: false,
             power_action: None,
             keyguard: None,
@@ -3053,34 +3059,10 @@ impl Vm {
                 descriptor: descriptor.to_string(),
                 label: label.to_string(),
                 preview: None,
+                frame: None,
             },
         );
         self.recent_tasks.truncate(12);
-    }
-
-    /// Recents panel items, most recent first, with the real
-    /// package icon/label when the package is installed.
-    pub fn recent_items(&self) -> Vec<gui::RecentItem> {
-        let fg = self.activity_stack.last();
-        self.recent_tasks
-            .iter()
-            .map(|r| {
-                let installed = self.installed_packages.iter().find(|p| p.package == r.package);
-                gui::RecentItem {
-                    label: if r.label.is_empty() {
-                        installed.map(|p| p.label.clone()).unwrap_or_else(|| r.package.clone())
-                    } else {
-                        r.label.clone()
-                    },
-                    detail: r.package.clone(),
-                    icon: installed.and_then(|p| p.icon.clone()),
-                    preview: r.preview.clone(),
-                    foreground: fg
-                        .map(|f| f.package == r.package && f.descriptor == r.descriptor)
-                        .unwrap_or(false),
-                }
-            })
-            .collect()
     }
 
     /// Recents button: toggle the recents panel.
@@ -3343,19 +3325,10 @@ impl Vm {
         self.force_render = true;
         self.recents_open = !self.recents_open;
         if self.recents_open {
-            if let (Some(frame), Some(fg)) = (self.last_frame.as_ref(), self.activity_stack.last()) {
-                if frame.pixels.len() == frame.width*frame.height && frame.width>0 && frame.height>0 {
-                if let Some(task)=self.recent_tasks.iter_mut().find(|r|r.package==fg.package && r.descriptor==fg.descriptor) {
-                    let (tw,th)=(180usize,390usize);
-                    let mut img=gui::GuiImage::new(tw,th,0xff00_0000);
-                    for y in 0..th { for x in 0..tw { img.pixels[y*tw+x]=frame.pixels[(y*frame.height/th)*frame.width+x*frame.width/tw]; } }
-                    task.preview=Some(std::sync::Arc::new(img));
-                }
-                }
-            }
+            self.recents_begin();
             self.set_shade_open(false);
         }
-        let n = self.recent_tasks.len();
+        let n = self.recent_names().len();
         self.log_framework(format!(
             "recientes: panel {} ({n} apps)",
             if self.recents_open { "abierto" } else { "cerrado" }
@@ -3406,7 +3379,8 @@ impl Vm {
             return Ok(format!("recientes: vuelta a {}", task.label));
         }
         // La tarea guardada en la que está, entera; si ya no vive, se abre de nuevo.
-        if let Some(parked) = self.parked_tasks.iter().rev().find(|r| r.package == task.package && r.descriptor == task.descriptor).map(|r| r.task) {
+        let parked = |exact: bool| self.parked_tasks.iter().rev().find(|r| r.package == task.package && (!exact || r.descriptor == task.descriptor)).map(|r| r.task);
+        if let Some(parked) = parked(true).or_else(|| parked(false)) {
             self.park_above(1);
             self.bring_task(parked);
             return Ok(format!("recientes: vuelta a {}", task.label));
@@ -3698,7 +3672,7 @@ impl Vm {
     pub fn has_system_animation(&self) -> bool {
         let t = self.transition.as_ref().map(|(_, since, _)| since.elapsed().as_millis() < 220).unwrap_or(false);
         let o = self.overlay_since.map(|since| since.elapsed().as_millis() < 180).unwrap_or(false);
-        t || o || self.shade_anim.is_some()
+        t || o || self.shade_anim.is_some() || self.recents_moving()
     }
 
     pub fn render_gui(&mut self, width: usize, height: usize) -> Option<gui::Framebuffer> {
@@ -3783,7 +3757,7 @@ impl Vm {
         // como imagen; sin cristal, la ruta GPU de órdenes de
         // siempre, sin coste. En el M11 v97 el cristal se saltaba
         // en grabación y el dock desaparecía (Raúl, 2026-12-28).
-        let glass_cpu = self.shade_base_pass || self.shade_fraction > 0.001 || liquid::tree_has_glass(self);
+        let glass_cpu = self.recents_open || self.shade_base_pass || self.shade_fraction > 0.001 || liquid::tree_has_glass(self);
         crate::record::set_glass_cpu_frame(glass_cpu);
         if glass_cpu != self.last_glass_cpu {
             self.last_glass_cpu = glass_cpu;
@@ -3843,6 +3817,9 @@ impl Vm {
         {
             return FrameState::Unchanged;
         }
+        if self.recents_open && !locked {
+            if let Some(frame) = self.recents_frame(width, height, fingerprint) { return frame; }
+        }
         if let Some(frame) = self.shade_frame(width, height, app_print, fingerprint, locked) { return frame; }
         // Modern themes (AppCompat/Material, android:windowNoTitle)
         // have no framework title bar: the app draws its own toolbar.
@@ -3859,11 +3836,6 @@ impl Vm {
         let shade = self.shade_fraction;
         let status_bar = self.status_bar;
         let nav_bar = self.nav_bar && !locked;
-        let recents_items = if self.recents_open {
-            Some(self.recent_items())
-        } else {
-            None
-        };
         let status_state = self.status_state;
         self.sync_dialogs();
         let dialog_item = self.active_dialog.as_ref().map(|d| d.item.clone());
@@ -3946,16 +3918,19 @@ impl Vm {
         // el icono (Raúl, 2026-12-28). Se restauran tras pintar;
         // el compositor los redibuja por encima del cristal.
         let fg_src = liquid::take_fg_src(self);
+        let inked = liquid::auto_ink(self, width, height);
         let Some(root) = self.content_view.as_ref() else {
             liquid::restore_fg_src(self, fg_src);
+            liquid::restore_ink(self, inked);
             return FrameState::NoContent;
         };
         let mut fb = gui::draw_system(
             root, width, height, &title, toast.as_deref(),
             status_bar, &items, shade, &status_state,
-            recents_items.as_deref(), &mut canvases, spare,
+            &mut canvases, spare,
         );
         liquid::restore_fg_src(self, fg_src);
+        liquid::restore_ink(self, inked);
         if let Some(d) = self.drawer_drag {
             let content = self.obj_field(d.owner, "Landroid/widget/SlidingDrawer;", "mContent", "Landroid/view/View;");
             if let Some(img) = canvases.remove(&content).filter(|img| img.pixels.len() <= Self::MAX_DRAWER_CANVAS) {
@@ -3990,14 +3965,9 @@ impl Vm {
         if let Some(q) = &search_query {
             gui::draw_search_bar(&mut fb, q);
         }
-        // Recents + navigation bar always on top: custom onDraw
-        // views paint over the whole frame, panel included.
-        if let Some(items) = &recents_items {
-            gui::draw_recents(&mut fb, items);
-        }
         // En el inicio no se ve, para no molestar al dock; con la cortina
         // tampoco, que tiene su propio tirador abajo.
-        if nav_bar && shade <= 0.001 && (!self.home_on_top() || self.recents_open) {
+        if nav_bar && shade <= 0.001 && !self.home_on_top() {
             gui::draw_nav_bar(&mut fb, self.nav_press.map(|(b, _, _)| b));
         }
         if locked {
@@ -4013,16 +3983,11 @@ impl Vm {
         if !self.last_foreground.is_empty() && fg != self.last_foreground {
             if let Some(prev) = self.last_frame.take() {
                 if prev.width == width && prev.height == height {
-                    if prev.pixels.len() == width*height && width>0 && height>0 {
                     if let Some(task) = self.recent_tasks.iter_mut().find(|r| format!("{}/{}",r.package,r.descriptor)==self.last_foreground) {
-                        let (tw, th) = (180usize, 390usize);
-                        let mut img=gui::GuiImage::new(tw,th,0xff00_0000);
-                        for y in 0..th { for x in 0..tw {
-                            img.pixels[y*tw+x]=prev.pixels[(y*prev.height/th)*prev.width+x*prev.width/tw];
-                        }}
-                        task.preview=Some(std::sync::Arc::new(img));
+                        // Solo se apunta: la tarjeta se hace al abrir recientes.
+                        (task.frame, task.preview) = (Some(prev.clone()), None);
                     }
-                    }
+                    for old in self.recent_tasks.iter_mut().skip(8) { old.frame = None; }
                     let opening = self.activity_stack.len() > 1;
                     self.transition = Some((prev, std::time::Instant::now(), opening));
                 }
@@ -4032,11 +3997,11 @@ impl Vm {
         self.finish_launch_timing();
         let overlay_now = format!("d{}m{}s{}r{}k{}",
             dialog_item.is_some() as u8, menu_panel.is_some() as u8,
-            0, recents_items.is_some() as u8, keyboard as u8);
+            0, 0, keyboard as u8);
         if overlay_now != self.overlay_key {
             let was_none = self.overlay_key.is_empty() || self.overlay_key == "d0m0s0r0k0";
             self.overlay_key = overlay_now;
-            if !was_none || dialog_item.is_some() || menu_panel.is_some() || recents_items.is_some() || keyboard {
+            if !was_none || dialog_item.is_some() || menu_panel.is_some() || keyboard {
                 if self.last_frame.is_some() {
                     self.overlay_since = Some(std::time::Instant::now());
                 }
@@ -4162,6 +4127,8 @@ impl Vm {
     /// suyo; un toque sin arrastre no lo captura (vale el clic).
     pub fn shade_touch(&mut self, phase: u8, x: i32, y: i32) -> bool {
         gui::set_density(self.density);
+        // Las tarjetas de recientes también siguen al dedo.
+        if self.recents_open && !self.is_locked() && !self.power_menu { return self.recents_touch(phase, x, y); }
         if !self.status_bar || self.is_locked() || self.power_menu || self.recents_open {
             if phase == 2 { self.shade_drag = None; }
             return false;
@@ -4281,7 +4248,7 @@ impl Vm {
     /// scroll or drag with it.
     pub fn touch_is_shade_gesture(&self, from_y: i32) -> bool {
         gui::set_density(self.density);
-        self.status_bar && (self.shade_open || self.shade_fraction > 0.001 || from_y < gui::status_bar_h())
+        self.recents_open || self.status_bar && (self.shade_open || self.shade_fraction > 0.001 || from_y < gui::status_bar_h())
     }
 
     pub fn swipe_vertical(&mut self, from_y: i32, to_y: i32) -> bool {
@@ -4667,22 +4634,8 @@ impl Vm {
         }
         // La zona de gestos no se queda los toques: ver nav_touch_up.
         if self.nav_bar {
-            let height = if self.services.last_render_height > 0 {
-                self.services.last_render_height
-            } else {
-                self.display_height
-            };
             if self.recents_open {
-                match gui::recents_hit(x, y, self.last_render_width, height, self.recent_tasks.len()) {
-                    Some(gui::RecentsHit::Row(i)) => {
-                        return Ok(Some(self.switch_to_recent(i)?));
-                    }
-                    Some(gui::RecentsHit::Close) => {
-                        self.recents_open = false;
-                        return Ok(Some("recientes: cerrado".into()));
-                    }
-                    None => return Ok(Some("recientes: zona no clicable".into())),
-                }
+                return self.recents_click(x, y).map(Some);
             }
         }
         if let Some(what) = self.overlay_click(x, y)? {

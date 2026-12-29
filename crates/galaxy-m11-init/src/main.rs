@@ -61,7 +61,7 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "104" } }
+macro_rules! version { () => { "105" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
@@ -3618,7 +3618,7 @@ fn run_launcher(mut fb: Framebuffer) {
                     }
                 }
                 TouchEvent::Move(x,y) if nav_held => { nav_end=(x,y); }
-                TouchEvent::Down(x,y) if x < 24.0*density_for_width(fb.width) && y>status_h && y<nav_top => {
+                TouchEvent::Down(x,y) if x < 24.0*density_for_width(fb.width) && y>status_h && y<nav_top && !vm.recents_open() => {
                     edge_start=Some((x,y));
                     press=None;
                 }
@@ -3655,6 +3655,8 @@ fn run_launcher(mut fb: Framebuffer) {
                 }
                 TouchEvent::Up(x, y) if shade_held => {
                     shade_held = false;
+                    // Si al levantar no llega el sitio, vale el último.
+                    let (x, y) = if x == 0.0 && y == 0.0 { last } else { (x, y) };
                     press = None;
                     if vm.shade_touch(2, x as i32, y as i32) {
                         log_fast("cortina asentada tras arrastre");

@@ -49,6 +49,11 @@ fn measure(vm: &mut Vm, name: &str, (w, h, density): (usize, usize, f32), shots:
     let start = Instant::now();
     while start.elapsed().as_millis() < 700 { vm.render_gui(w, h); }
     save(vm, "quieta");
+    if shots.is_some() {
+        let start = Instant::now();
+        while start.elapsed().as_millis() < 3500 { let _ = vm.render_gui_if_needed(w, h); }
+        save(vm, "despues");
+    }
     let y = h as i32 - (120.0 * density) as i32;
     let (from, to) = ((30.0 * density) as i32, (150.0 * density) as i32);
     let mut times = Vec::new();

@@ -31,6 +31,7 @@
 
     <TextView
         android:id="@+id/carrier"
+        android:tag="asteroid:auto-ink"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_alignParentTop="true"
@@ -65,6 +66,7 @@
 
 
         <TextView android:id="@+id/am_pm"
+        android:tag="asteroid:auto-ink"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_toRightOf="@id/timeDisplay"
@@ -79,6 +81,7 @@
 
     <TextView
         android:id="@+id/date"
+        android:tag="asteroid:auto-ink"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_below="@id/time"
@@ -88,6 +91,7 @@
 
     <TextView
         android:id="@+id/status1"
+        android:tag="asteroid:auto-ink"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_below="@id/date"
@@ -99,6 +103,7 @@
 
     <TextView
         android:id="@+id/status2"
+        android:tag="asteroid:auto-ink"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_below="@id/status1"
@@ -110,6 +115,7 @@
 
     <TextView
         android:id="@+id/screenLocked"
+        android:tag="asteroid:auto-ink"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_below="@id/status2"

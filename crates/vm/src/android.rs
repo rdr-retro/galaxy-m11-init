@@ -13245,6 +13245,11 @@ impl Vm {
     }
 
     /// Cierra una pantalla guardada; los recursos vuelven a su app.
+    /// Cierra todas las pantallas guardadas de una app.
+    pub(crate) fn drop_app(&mut self, package: &str) {
+        while let Some(i) = self.parked_tasks.iter().rposition(|r| r.package == package) { self.drop_parked(i); }
+    }
+
     fn drop_parked(&mut self, i: usize) {
         let mut old = self.parked_tasks.remove(i);
         let _ = self.perform_activity_lifecycle(old.handle, "onDestroy", 0);

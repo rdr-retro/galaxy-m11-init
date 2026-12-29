@@ -1285,8 +1285,8 @@ fn gesture_line_floats_over_the_app() {
     // Orden de Raúl (2026-12-29): sin barra; la línea de gestos flota
     // sobre la app, que ocupa toda la pantalla.
     use asteroid_vm::gui::{
-        nav_bar_h, nav_hit, recents_hit, render_system_full, set_density, NavButton,
-        RecentItem, RecentsHit, StatusBarState, ViewNode, MATCH_PARENT,
+        nav_bar_h, nav_hit, render_system_full, set_density, NavButton,
+        StatusBarState, ViewNode, MATCH_PARENT,
     };
     set_density(2.0);
     assert_eq!(nav_bar_h(), 48, "zona de gestos de 24 dp");
@@ -1299,7 +1299,7 @@ fn gesture_line_floats_over_the_app() {
     root.background = Some(0xff10_2030);
     let fb = render_system_full(
         &mut root, 720, 1560, "", None, true, &[], false,
-        &StatusBarState::default(), true, None,
+        &StatusBarState::default(), true,
     );
     // Contenido: desde la barra de estado hasta el borde de abajo.
     assert_eq!(root.bounds.1, 60);
@@ -1310,24 +1310,6 @@ fn gesture_line_floats_over_the_app() {
 
     assert_ne!(px(360,1536),px(10,1550));
     assert!((px(360,1536)&0x00ff_ffff)>0x00b0_b0b0,"indicador visible");
-
-    // Recents panel geometry: rows above the bar, dim area closes.
-    let items = vec![
-        RecentItem { label: "Calculator".into(), detail: "com.android.calculator2".into(), icon: None, preview: None, foreground: true },
-        RecentItem { label: "Music".into(), detail: "com.android.music".into(), icon: None, preview: None, foreground: false },
-    ];
-    assert_eq!(recents_hit(180,300,720,1560,2),Some(RecentsHit::Row(0)));
-    assert_eq!(recents_hit(540,300,720,1560,2),Some(RecentsHit::Row(1)));
-    assert_eq!(recents_hit(360,90,720,1560,2),Some(RecentsHit::Close));
-    assert_eq!(recents_hit(600,1536,720,1560,2),None);
-    let mut root2 = ViewNode::new("Landroid/widget/LinearLayout;");
-    root2.layout_width = MATCH_PARENT;
-    root2.layout_height = MATCH_PARENT;
-    let fb2 = render_system_full(
-        &mut root2, 720, 1560, "", None, true, &[], false,
-        &StatusBarState::default(), true, Some(&items),
-    );
-    assert_ne!(fb2.pixels[1536 * 720 + 360], fb2.pixels[1550 * 720 + 10], "indicador visible con recientes abierto");
 
     let mut vm=asteroid_vm::Vm::empty();
     vm.set_display(720,1560,2.0);
