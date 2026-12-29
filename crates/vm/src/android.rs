@@ -20459,6 +20459,7 @@ impl Vm {
             if let Some(r) = self.wifi_call(declaring, args, sig, name) { return r; }
             if let Some(r) = self.telecom_call(declaring, args, name) { return r; }
             if let Some(r) = self.updates_call(declaring, name) { return r; }
+            if let Some(r) = self.packages_call(declaring, args, name) { return r; }
             if let Some(r) = self.intent_xml_call(declaring, args, name) { return r; }
             if let Some(r) = self.sockets_call(declaring, args, sig, name) { return r; }
             if let Some(r) = self.message_call(declaring, args, sig, name) { return r; }
@@ -38162,6 +38163,7 @@ impl Vm {
         self.register_netmon();
         self.register_wifi17();
         self.register_updates();
+        self.register_packages();
         self.register_sockets();
         self.register_messages();
         self.register_spans();

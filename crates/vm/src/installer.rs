@@ -163,7 +163,7 @@ impl Vm {
         path.starts_with('/').then(|| percent_decode_path(path))
     }
 
-    fn inst_summary(&mut self, android_path: &str) -> Option<ApkSummary> {
+    pub(crate) fn inst_summary(&mut self, android_path: &str) -> Option<ApkSummary> {
         if let Some(s) = self.archive_summaries.get(android_path) {
             return Some(s.clone());
         }
@@ -214,7 +214,7 @@ impl Vm {
         }
     }
 
-    fn inst_broadcast(&mut self, action: &str, package: &str) {
+    pub(crate) fn inst_broadcast(&mut self, action: &str, package: &str) {
         let Ok(intent) = self.alloc_object("Landroid/content/Intent;") else { return };
         let a = self.alloc_string(action);
         if self.call_instance(intent, "<init>", "(Ljava/lang/String;)V", &[intent, a]).is_err() {
@@ -536,7 +536,7 @@ fn percent_decode_path(s: &str) -> String {
 }
 
 /// Short user-facing text for the common Android 2.0 permissions.
-fn permission_description(p: &str) -> String {
+pub(crate) fn permission_description(p: &str) -> String {
     let short = p.rsplit('.').next().unwrap_or(p);
     let known = match short {
         "INTERNET" => "Acceso completo a Internet",

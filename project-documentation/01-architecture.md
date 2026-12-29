@@ -13,7 +13,7 @@
 | `crates/arm` | Runs ARM64 native code inside an x86-64 process (desktop). |
 | `crates/power` | Battery and charger on Linux, Windows and macOS. |
 | `crates/binder`, `init`, `framework` | Early phases of the port: Binder, `init.rc`, services. |
-| `asteroid-apps/` | Our own apps: launcher, lock screen, Wi-Fi, updates, browser, test cube. Each has a `build.sh`. |
+| `asteroid-apps/` | Our own apps: launcher, lock screen, Wi-Fi, updates, install apps (pick an APK in folders; `crates/vm/src/apkpick.rs`), browser, test cube. Each has a `build.sh`. |
 
 ## Useful files in `crates/vm/src`
 

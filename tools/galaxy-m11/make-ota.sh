@@ -13,6 +13,7 @@ own=(
     "launcher.apk=$assets/inicio.apk"
     "z17-wifi.apk=$assets/wifi.apk"
     "z17-actualizaciones.apk=$assets/actualizaciones.apk"
+    "z17-instalar.apk=$assets/instalar.apk"
     "z17-telefono.apk=$assets/telefono.apk"
     "camera.apk=$assets/camara.apk"
 )

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Instalar apps</string>
+    <string name="memory">Memoria del teléfono</string>
+    <string name="card">Tarjeta SD</string>
+    <string name="up">Carpeta anterior</string>
+    <string name="folder">Carpeta</string>
+    <string name="hint">Elige un archivo APK</string>
+    <string name="empty">Aquí no hay carpetas ni archivos APK</string>
+    <string name="unreadable">Esta carpeta no se puede leer</string>
+    <string name="looking">Abriendo el archivo…</string>
+    <string name="broken">El archivo está dañado o no es una app</string>
+    <string name="version">Versión %1$s</string>
+    <string name="update">Ya la tienes: se cambiará por esta y tus datos se conservan</string>
+    <string name="asks">Permisos que pide:</string>
+    <string name="asks_none">No pide permisos especiales</string>
+    <string name="install">Instalar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="installing">Instalando…</string>
+    <string name="done">Instalada</string>
+    <string name="failed">No se ha podido instalar</string>
+    <string name="open">Abrir</string>
+    <string name="ready">Listo</string>
+</resources>

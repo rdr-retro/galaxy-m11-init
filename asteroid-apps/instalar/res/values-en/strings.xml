@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Install apps</string>
+    <string name="memory">Phone storage</string>
+    <string name="card">SD card</string>
+    <string name="up">Previous folder</string>
+    <string name="folder">Folder</string>
+    <string name="hint">Choose an APK file</string>
+    <string name="empty">There are no folders or APK files here</string>
+    <string name="unreadable">This folder cannot be read</string>
+    <string name="looking">Opening the file…</string>
+    <string name="broken">The file is damaged or is not an app</string>
+    <string name="version">Version %1$s</string>
+    <string name="update">You already have it: this one will replace it and your data is kept</string>
+    <string name="asks">It asks for:</string>
+    <string name="asks_none">It asks for no special permissions</string>
+    <string name="install">Install</string>
+    <string name="cancel">Cancel</string>
+    <string name="installing">Installing…</string>
+    <string name="done">Installed</string>
+    <string name="failed">It could not be installed</string>
+    <string name="open">Open</string>
+    <string name="ready">Done</string>
+</resources>

@@ -10,6 +10,7 @@ manifiesto y su `build.sh`.
 | `inicio` | Launcher: escritorio y cajón de apps | `es.raul.asteroid.inicio` | `crates/apk/assets/inicio.apk` |
 | `telefono` | Teléfono: teclado para marcar y llamadas recientes | `es.raul.asteroid.telefono` | `crates/apk/assets/telefono.apk` |
 | `wifi` | Pantalla de Wi-Fi | `es.raul.asteroid.wifi` | `crates/apk/assets/wifi.apk` |
+| `instalar` | Instalar apps: se busca un APK por las carpetas y se instala | `es.raul.asteroid.instalar` | `crates/apk/assets/instalar.apk` |
 | `camara` | Cámara: píldora de captura y círculo rojo para grabar | `es.raul.asteroid.camara` | `crates/apk/assets/camara.apk` |
 | `cubo` | Cubo 3D de prueba, en C (NDK, solo arm64-v8a) | `es.raul.asteroid.cubo` | `crates/apk/assets/cubo.apk` |
 

@@ -362,6 +362,7 @@ mod api37;
 pub mod material;
 mod modern;
 mod eclair;
+mod apkpick;
 mod installer;
 mod sched;
 mod jlocks;
