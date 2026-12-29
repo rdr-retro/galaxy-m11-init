@@ -3460,7 +3460,10 @@ impl Vm {
     /// battery charge animation runs). Cheap walk, no drawing:
     /// this is what lets an idle desktop skip rendering entirely
     /// instead of repainting 720x1560 every 16ms on the M11.
-    fn frame_fingerprints(&self) -> (u64, u64) {
+    fn frame_fingerprints(&self) -> (u64, u64) { self.fingerprints(true) }
+
+    /// `dirty`: si cuenta también lo que se ha pedido repintar.
+    fn fingerprints(&self, dirty: bool) -> (u64, u64) {
         fn mix(h: &mut u64, v: u64) {
             *h ^= v.wrapping_add(0x9e37_79b9_7f4a_7c15);
             *h = (*h).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -3509,7 +3512,7 @@ impl Vm {
                 }
             }
         }
-        fn walk(h: &mut u64, node: &gui::ViewNode) {
+        fn walk(h: &mut u64, node: &gui::ViewNode, dirty: bool) {
             mix_str(h, &node.class);
             for v in [
                 node.id, node.visibility, node.layout_width, node.layout_height,
@@ -3542,7 +3545,7 @@ impl Vm {
             mix(h, node.secret as u64);
             mix_str(h, &node.tag);
             for t in &node.tabs { mix_str(h, t); }
-            if let Some((l, t, r, b)) = node.dirty_rect {
+            if let Some((l, t, r, b)) = node.dirty_rect.filter(|_| dirty) {
                 for v in [l, t, r, b] { mix(h, v as i64 as u64); }
             }
             if let Some(t) = &node.turn {
@@ -3561,7 +3564,7 @@ impl Vm {
             }
             for img in &node.compound_drawables { mix_img(h, img); }
             mix(h, node.children.len() as u64);
-            for child in &node.children { walk(h, child); }
+            for child in &node.children { walk(h, child, dirty); }
         }
         let mut h = 0xcbf2_9ce4_8422_2325u64;
         mix_str(&mut h, &self.window_title);
@@ -3607,7 +3610,7 @@ impl Vm {
             mix_str(&mut h, &m.panel.title);
             for i in &m.panel.items { mix_str(&mut h, i); }
         }
-        if let Some(root) = &self.content_view { walk(&mut h, root); }
+        if let Some(root) = &self.content_view { walk(&mut h, root, dirty); }
         let app = h;
         mix(&mut h, self.shade_open as u64);
         mix(&mut h, self.shade_fraction.to_bits() as u64);
@@ -3923,8 +3926,11 @@ impl Vm {
         // onDraw; if that changed the tree, ask them once more.
         let t=std::time::Instant::now();
         let screen = (width as i32, height as i32);
+        // Lo que una vista pide repintar mientras se dibuja es para el
+        // fotograma siguiente: solo se repite si ha cambiado el árbol.
+        let before = self.fingerprints(false).0;
         let (custom_draw, mut canvases) = self.dispatch_custom_on_draw(screen);
-        if custom_draw && self.frame_fingerprint() != fingerprint {
+        if custom_draw && self.fingerprints(false).0 != before {
             self.drawer_canvas = None;
             place(self);
             self.recycle_canvases(canvases);
@@ -3967,7 +3973,9 @@ impl Vm {
         } else {
             0
         };
+        let t=std::time::Instant::now();
         liquid::composite(self, &mut fb, fingerprint, shade_reveal, &canvases);
+        self.profile("render glass",t);
         self.recycle_canvases(canvases);
         if let Some(line) = liquid::take_shade_log() {
             self.log_framework(line);

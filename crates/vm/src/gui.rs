@@ -3549,7 +3549,7 @@ fn raster_fill(
     inv_matrix: Option<Matrix2D>,
 ) {
     if img.width == 0 || img.height == 0 { return; }
-    let subs: Vec<SubPath> = polys.iter().map(|p| (p.clone(), true)).collect();
+    let mut edges = Edges::new(polys);
     let inverse = fill_type.is_inverse();
     let even_odd = matches!(fill_type, FillType::EvenOdd | FillType::InverseEvenOdd);
     // Bounding box in device space.
@@ -3608,9 +3608,10 @@ fn raster_fill(
             }
         } else {
             rows.begin();
+            edges.row(py);
             for sy in 0..ss {
                 let fy = py as f32 + (sy as f32 + 0.5) / ss as f32;
-                rows.shape_spans(&subs, fy, even_odd, inverse);
+                rows.shape_spans(&edges, fy, even_odd, inverse);
                 rows.add(clip, fy);
             }
             rows.finish(&mut runs);
@@ -3686,7 +3687,6 @@ fn combine_spans(a: &[Span], b: &[Span], n: u32, op: impl Fn(bool, bool) -> bool
 /// Muestras de una fila dentro de los contornos, con las reglas de
 /// `winding_contains`. La muestra k está en x0 + (k + 0,5) / ss.
 fn scan_spans(subs: &[SubPath], y: f32, x0: i32, n: u32, ss: u32, even_odd: bool, cross: &mut Vec<(f32, i32)>, out: &mut Vec<Span>) {
-    out.clear();
     cross.clear();
     for (pts, _) in subs {
         let Some(&(mut ax, mut ay)) = pts.last().filter(|_| pts.len() >= 2) else { continue };
@@ -3697,6 +3697,12 @@ fn scan_spans(subs: &[SubPath], y: f32, x0: i32, n: u32, ss: u32, even_odd: bool
             (ax, ay) = (bx, by);
         }
     }
+    cross_spans(x0, n, ss, even_odd, cross, out);
+}
+
+/// Tramos de dentro a partir de los cruces de una fila con los contornos.
+fn cross_spans(x0: i32, n: u32, ss: u32, even_odd: bool, cross: &mut [(f32, i32)], out: &mut Vec<Span>) {
+    out.clear();
     if cross.len() < 2 { return; }
     cross.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let total: i32 = cross.iter().map(|e| e.1).sum();
@@ -3713,6 +3719,32 @@ fn scan_spans(subs: &[SubPath], y: f32, x0: i32, n: u32, ss: u32, even_odd: bool
         }
         below += dir;
         from = to;
+    }
+}
+
+/// Los lados de una figura, para mirar en cada fila solo los que la cruzan.
+struct Edges { all: Vec<(Pt, Pt)>, next: usize, active: Vec<(Pt, Pt)> }
+
+impl Edges {
+    fn new(polys: &[Vec<Pt>]) -> Edges {
+        let mut all = Vec::new();
+        for pts in polys.iter().filter(|p| p.len() >= 2) {
+            let mut a = pts[pts.len() - 1];
+            for &b in pts {
+                if a.1 != b.1 { all.push((a, b)); }
+                a = b;
+            }
+        }
+        all.sort_unstable_by(|a, b| a.0.1.min(a.1.1).total_cmp(&b.0.1.min(b.1.1)));
+        Edges { all, next: 0, active: Vec::new() }
+    }
+    /// Prepara la fila de píxeles `y`; van de arriba abajo.
+    fn row(&mut self, y: i32) {
+        self.active.retain(|(a, b)| a.1.max(b.1) >= y as f32);
+        while let Some(e) = self.all.get(self.next).filter(|(a, b)| a.1.min(b.1) <= (y + 1) as f32) {
+            if e.0.1.max(e.1.1) >= y as f32 { self.active.push(*e); }
+            self.next += 1;
+        }
     }
 }
 
@@ -3740,9 +3772,15 @@ impl RowCover {
         self.hits.fill(0);
         self.whole.fill(0);
     }
-    fn shape_spans(&mut self, subs: &[SubPath], y: f32, even_odd: bool, inverse: bool) {
+    fn shape_spans(&mut self, edges: &Edges, y: f32, even_odd: bool, inverse: bool) {
         let n = self.samples();
-        scan_spans(subs, y, self.x0, n, self.ss, even_odd, &mut self.cross, &mut self.shape);
+        self.cross.clear();
+        for &((ax, ay), (bx, by)) in &edges.active {
+            if (ay <= y) != (by <= y) {
+                self.cross.push((ax + (y - ay) / (by - ay) * (bx - ax), if ay <= y { 1 } else { -1 }));
+            }
+        }
+        cross_spans(self.x0, n, self.ss, even_odd, &mut self.cross, &mut self.shape);
         if inverse {
             combine_spans(&self.shape, &[], n, |a, _| !a, &mut self.joined);
             std::mem::swap(&mut self.shape, &mut self.joined);
@@ -7467,19 +7505,37 @@ fn wallpaper_screen(width: usize, height: usize, wallpaper: bool, color: u32) ->
     fb
 }
 
+thread_local! {
+    static WALLPAPER: std::cell::RefCell<Option<(usize, usize, GuiImage)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Pone en las primeras `rows` filas de `fb` las del fondo de pantalla.
+pub(crate) fn wallpaper_top(fb: &mut Framebuffer, rows: usize) -> bool {
+    let (w, h) = (fb.width, fb.height);
+    let n = (rows * w).min(fb.pixels.len());
+    let mut copy = |fb: &mut Framebuffer| WALLPAPER.with_borrow(|c| match c {
+        Some((cw, ch, img)) if (*cw, *ch) == (w, h) => { fb.pixels[..n].copy_from_slice(&img.pixels[..n]); true }
+        _ => false,
+    });
+    copy(fb) || wallpaper_frame(w, h, &mut Vec::new()) && copy(fb)
+}
+
 /// Default Froyo wallpaper cover-cropped to exactly (width,
 /// height), cached per size per thread. None if the bundled PNG
 /// fails to decode (then the window background shows, as before).
 /// Añade el fondo de pantalla a `out`; false si no se puede leer.
 pub(crate) fn wallpaper_frame(width: usize, height: usize, out: &mut Vec<u32>) -> bool {
-    thread_local! {
-        static WALLPAPER: std::cell::RefCell<Option<(usize, usize, GuiImage)>> =
-            const { std::cell::RefCell::new(None) };
-    }
+    // A un búfer que ya mide lo justo se copia entre todos los núcleos.
+    let ready = out.len() == width * height && !out.is_empty();
     WALLPAPER.with(|cache| {
         if let Some((w, h, img)) = &*cache.borrow() {
             if *w == width && *h == height {
-                out.extend_from_slice(&img.pixels);
+                if ready {
+                    crate::shade_glass::rows(out, width, height, &|y, row| row.copy_from_slice(&img.pixels[y * width..][..width]));
+                } else {
+                    out.clear();
+                    out.extend_from_slice(&img.pixels);
+                }
                 return true;
             }
         }
@@ -7497,6 +7553,7 @@ pub(crate) fn wallpaper_frame(width: usize, height: usize, out: &mut Vec<u32>) -
         let mut pixels = vec![0u32; width * height];
         if wp.width <= dw && wp.height <= dh {
             enlarge_opaque(wp, (dw, dh), (ox, oy), width, &mut pixels);
+            out.clear();
             out.extend_from_slice(&pixels);
             *cache.borrow_mut() = Some((width, height, GuiImage { width, height, pixels, nine_patch: false, shape: None }));
             return true;
@@ -7679,10 +7736,12 @@ pub(crate) fn draw_system(
     // (framework-res Android 2.2, see assets/wallpaper/NOTICE).
     // Filling another framebuffer and copying the pixels again would
     // touch the entire screen twice before drawing the first view.
-    pixels.clear();
+    let mut t = std::time::Instant::now();
     if crate::record::recording() {
         // Nada que rellenar: se anota más abajo.
+        pixels.clear();
     } else if !(title.is_empty() && status_bar && wallpaper_frame(width, height, &mut pixels)) {
+        pixels.clear();
         pixels.resize(width * height, COLOR_WINDOW_BG);
     }
     let mut fb = if crate::record::recording() {
@@ -7706,7 +7765,9 @@ pub(crate) fn draw_system(
             COLOR_TEXT,
         );
     }
+    crate::shade_glass::mark("árbol fondo", &mut t);
     draw_tree(&mut fb, root, (top, height as i32 - top), canvases, crate::pool::cores());
+    crate::shade_glass::mark("árbol vistas", &mut t);
     if let Some(text) = toast { draw_toast(&mut fb, text); }
     if status_bar {
         // La cortina sigue al dedo: se revela hasta donde llega el

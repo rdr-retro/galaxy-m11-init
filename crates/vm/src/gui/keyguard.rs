@@ -544,7 +544,6 @@ impl Drop for ModernText { fn drop(&mut self) { set_modern(self.0); } }
 pub fn draw_lock_bar(fb: &mut Framebuffer, state: &StatusBarState, dark: bool, color: u32) {
     let _text = ModernText::on();
     let (w, bar_h) = (fb.width as i32, status_bar_h());
-    let mut wall = Vec::new();
     let solid = color >> 24 == 0xff;
     let luma = ((color >> 16 & 255) * 299 + (color >> 8 & 255) * 587 + (color & 255) * 114) / 1000;
     let dark = if solid { luma < 150 } else { dark };
@@ -556,9 +555,8 @@ pub fn draw_lock_bar(fb: &mut Framebuffer, state: &StatusBarState, dark: bool, c
         fb.begin_layer();
         fb.place(&wall, (0.0, 0.0), 1.0);
         fb.end_layer([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], (0, 0, w, bar_h), (0, 0, w, bar_h), 1.0);
-    } else if wallpaper_frame(fb.width, fb.height, &mut wall) {
-        let n = (bar_h.max(0) as usize * fb.width).min(fb.pixels.len());
-        fb.pixels[..n].copy_from_slice(&wall[..n]);
+    } else {
+        super::wallpaper_top(fb, bar_h.max(0) as usize);
     }
     // Sin velo sobre la barra: el fondo se ve tal cual (Raul v98).
     if solid { fb.fill_rect(0, 0, w, bar_h, color); }

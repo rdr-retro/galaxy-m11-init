@@ -1,8 +1,10 @@
-//! La cortina de cristal, rápida: lo que no cambia mientras se arrastra se
+//! El cristal del sistema, rápido: cortina, tiradores, dock, reloj y la forma
+//! de la llamada. En la cortina, lo que no cambia mientras se arrastra se
 //! prepara una vez. El fondo desenfocado se guarda a un cuarto de tamaño y la
 //! lente de cada botón es una tabla de desplazamientos; cada fotograma solo
 //! busca en ellos. Mismo aspecto que el material de `asteroid-liquid-glass`.
 use crate::gui::Framebuffer;
+use asteroid_liquid_glass::GlassElement;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -11,6 +13,15 @@ type Rect = (i32, i32, i32, i32);
 const SMALL: usize = 4;
 /// Lo que queda del fondo bajo el velo claro de los botones (de 256).
 const VEIL_LEFT: f32 = 200.0;
+
+/// Con `A2_PROFILE`, dice lo que ha tardado una fase y empieza la siguiente.
+pub(crate) fn mark(phase: &str, t: &mut std::time::Instant) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("A2_PROFILE").is_some()) {
+        eprintln!("profile: {phase} {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+        *t = std::time::Instant::now();
+    }
+}
 
 /// Píxeles que varios núcleos escriben a la vez, cada uno en su zona.
 struct Shared(*mut u32, usize);
@@ -26,7 +37,7 @@ impl Shared {
 }
 
 /// Reparte las filas `0..rows` de `out` (ancho `w`) entre los núcleos.
-fn rows(out: &mut [u32], w: usize, rows: usize, work: &(dyn Fn(usize, &mut [u32]) + Sync)) {
+pub(crate) fn rows(out: &mut [u32], w: usize, rows: usize, work: &(dyn Fn(usize, &mut [u32]) + Sync)) {
     const BAND: usize = 32;
     let all = Shared(out.as_mut_ptr(), out.len());
     crate::pool::run(rows.div_ceil(BAND), &|n| {
@@ -97,7 +108,6 @@ struct Lens { w: usize, h: usize, points: Vec<Bend> }
 
 impl Lens {
     fn new(w: usize, h: usize, radius: f32, magnify: f32, bend: f32) -> Lens {
-        let smooth = |t: f32| { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
         let (fw, fh) = (w as f32, h as f32);
         let r = radius.min(fw / 2.0).min(fh / 2.0);
         let (cx, cy) = (fw / 2.0, fh / 2.0);
@@ -107,9 +117,9 @@ impl Lens {
         for y in 0..h { for x in 0..w {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
             let (qx, qy) = ((px - cx).abs() - (cx - r), (py - cy).abs() - (cy - r));
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
+            let d = length(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0) - r;
             let (nx, ny) = (px - px.clamp(r, fw - r), py - py.clamp(r, fh - r));
-            let len = nx.hypot(ny);
+            let len = length(nx, ny);
             let (nx, ny) = if len > 0.001 { (nx / len, ny / len) } else { (0.0, 0.0) };
             let shift = bend * rim * smooth(1.0 + d / rim);
             let sx = (px - (px - cx) * pull - nx * shift).clamp(0.0, fw - 1.0) as usize;
@@ -314,7 +324,7 @@ impl ShadeGlass {
             let dy = (y as f32 + 0.5 - (reveal as f32 - radius)).max(0.0);
             for i in 0..radius.ceil() as usize {
                 let dx = radius - (i as f32 + 0.5);
-                let inside = radius - dx.max(0.0).hypot(dy);
+                let inside = radius - length(dx.max(0.0), dy);
                 if inside >= 1.25 { break; }
                 let t = (inside.clamp(0.0, 1.25) / 1.25 * 256.0) as u32;
                 for x in [i, w - 1 - i] { out[y * w + x] = lerp(base.pixels[y * w + x], out[y * w + x], t); }
@@ -323,6 +333,303 @@ impl ShadeGlass {
         let below = &base.pixels[shown * w..];
         let all = &mut out[shown * w..];
         rows(all, w, h - shown, &|y, row| row.copy_from_slice(&below[y * w..][..w]));
+    }
+}
+
+/// Como `hypot`, que en ARM es una función lenta.
+fn length(x: f32, y: f32) -> f32 { (x * x + y * y).sqrt() }
+
+fn smooth(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+fn light_of(p: u32) -> u32 { ((p >> 16 & 255) * 299 + (p >> 8 & 255) * 587 + (p & 255) * 114) / 1000 }
+
+/// ¿Es una píldora limpia con desenfoque (tiradores, dock)? Las demás van por
+/// el material general.
+pub(crate) fn is_pill(e: &GlassElement) -> bool {
+    e.clean && e.blur > 0.0 && !e.panel && !e.strip && e.holes_n == 0 && e.tint == 0
+}
+
+/// Cristal de una píldora: el mismo doblez y la misma lupa que el material,
+/// pero mirando el fondo ya desenfocado a 1/4. Solo las puntas redondas se
+/// calculan punto a punto; el resto va por filas.
+pub(crate) fn pill(fb: &mut Framebuffer, e: &GlassElement) {
+    let (w, h) = (fb.width as i32, fb.height as i32);
+    let (x0, y0) = ((e.x.floor() as i32).max(0), (e.y.floor() as i32).max(0));
+    let (x1, y1) = (((e.x + e.w).ceil() as i32).min(w), ((e.y + e.h).ceil() as i32).min(h));
+    if x1 <= x0 || y1 <= y0 || e.alpha <= 0.0 { return; }
+    let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    let mut under = Vec::with_capacity(bw * bh);
+    for y in y0..y1 { under.extend_from_slice(&fb.pixels[(y * w + x0) as usize..][..bw]); }
+    let (mut lum, mut n) = (0, 0);
+    for y in (0..bh).step_by(16) { for x in (0..bw).step_by(16) { lum += light_of(under[y * bw + x]); n += 1; } }
+    let lift = if lum > n * 153 { -6 } else { 10 };
+    let small = Blurred::new(&under, bw, bh, e.blur);
+    let (sw, sh) = (small.w, small.h);
+    let r = e.radius.min(e.w / 2.0).min(e.h / 2.0).max(1.0);
+    let (cx, cy) = (e.x + e.w / 2.0, e.y + e.h / 2.0);
+    let (hw, hh) = (e.w / 2.0 - r, e.h / 2.0 - r);
+    let rim = (e.h * 0.16).clamp(10.0, 42.0);
+    let (bend, pull) = (rim * 0.42, 1.0 - 1.0 / 1.30);
+    let gleam = if e.interactive { 1.10 } else { 1.0 };
+    // Coordenada de pantalla a sitio (y mezcla) en el fondo pequeño.
+    let place = |v: f32, from: i32, size: usize| {
+        let f = ((v - from as f32) / SMALL as f32 - 0.5).clamp(0.0, (size as f32 - 1.001).max(0.0));
+        (f as usize, (f.fract() * 256.0) as u32)
+    };
+    let columns: Vec<(usize, u32)> = (x0..x1).map(|x| { let px = x as f32 + 0.5; place(px - (px - cx) * pull, x0, sw) }).collect();
+    // Entre las puntas, la forma y su brillo solo dependen de la fila.
+    let ends = r.max(rim);
+    let flat = ((e.x + ends).ceil() as i32).clamp(x0, x1)..((e.x + e.w - ends).floor() as i32).clamp(x0, x1);
+    let shine = |p: u32, spec: f32| {
+        let k = (spec * 256.0) as i32;
+        let one = |c: u32| { let c = c as i32 + lift; (c + ((255 - c) * k >> 8)).clamp(0, 255) as u32 };
+        0xff00_0000 | one(p >> 16 & 255) << 16 | one(p >> 8 & 255) << 8 | one(p & 255)
+    };
+    let row = |y: i32, out: &mut [u32]| {
+        let py = y as f32 + 0.5;
+        let qy = (py - cy).abs() - hh;
+        let up = if py < cy { -1.0 } else { 1.0 };
+        let mut line = vec![0u32; sw + 1];
+        let mut mixed = |from: f32| {
+            let (iy, ty) = place(from, y0, sh);
+            let (a, b) = (&small.pixels[iy * sw..][..sw], &small.pixels[(iy + 1).min(sh - 1) * sw..][..sw]);
+            for ((o, a), b) in line.iter_mut().zip(a).zip(b) { *o = lerp(*a, *b, ty); }
+            line[sw] = line[sw - 1];
+        };
+        if flat.end > flat.start {
+            let d = qy - r;
+            let cover = smooth(-d / 1.25) * e.alpha.min(1.0);
+            let near = if qy > 0.0 { up } else { 0.0 };
+            mixed(py - (py - cy) * pull - near * bend * smooth(1.0 + d / rim));
+            let spec = smooth((d + 6.0) / 6.0) * (0.01 + if up < 0.0 { 0.20 } else { 0.0 }) * gleam;
+            let t = (cover * 256.0) as u32;
+            if t > 0 { for x in flat.clone() {
+                let i = (x - x0) as usize;
+                let (ix, tx) = columns[i];
+                let glass = shine(lerp(line[ix], line[ix + 1], tx), spec);
+                out[i] = if t >= 256 { glass } else { lerp(out[i], glass, t) };
+            } }
+        }
+        for x in (x0..flat.start).chain(flat.end.max(flat.start)..x1) {
+            let px = x as f32 + 0.5;
+            let qx = (px - cx).abs() - hw;
+            let d = length(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0) - r;
+            if d >= 0.0 { continue; }
+            let (nx, ny) = (px - px.clamp(cx - hw, cx + hw), py - py.clamp(cy - hh, cy + hh));
+            let len = length(nx, ny);
+            let (nx, ny) = if len > 0.001 { (nx / len, ny / len) } else { (0.0, 0.0) };
+            let shift = bend * smooth(1.0 + d / rim);
+            let (ix, tx) = place(px - (px - cx) * pull - nx * shift, x0, sw);
+            let (iy, ty) = place(py - (py - cy) * pull - ny * shift, y0, sh);
+            let (ix2, iy2) = ((ix + 1).min(sw - 1), (iy + 1).min(sh - 1));
+            let p = lerp(lerp(small.pixels[iy * sw + ix], small.pixels[iy * sw + ix2], tx),
+                lerp(small.pixels[iy2 * sw + ix], small.pixels[iy2 * sw + ix2], tx), ty);
+            let glass = shine(p, smooth((d + 6.0) / 6.0) * (0.01 + 0.20 * (-ny).max(0.0).powi(2)) * gleam);
+            let i = (x - x0) as usize;
+            out[i] = lerp(out[i], glass, (smooth(-d / 1.25) * e.alpha.min(1.0) * 256.0) as u32);
+        }
+    };
+    let all = Shared(fb.pixels.as_mut_ptr(), fb.pixels.len());
+    const BAND: i32 = 16;
+    crate::pool::run((bh as i32 + BAND - 1) as usize / BAND as usize, &|n| {
+        let from = y0 + n as i32 * BAND;
+        for y in from..(from + BAND).min(y1) {
+            // SAFETY: cada fila es de un solo trozo.
+            row(y, unsafe { all.part((y * w + x0) as usize, bw) });
+        }
+    });
+}
+
+/// Una forma que cambia en cada fotograma (la de la llamada), de cristal
+/// teñido. `img` es el lienzo donde la vista la pintó con alfa `ink`, puesto
+/// en `at`. Devuelve los píxeles tocados.
+pub(crate) fn shape(fb: &mut Framebuffer, at: (i32, i32), img: &crate::gui::GuiImage, ink: u8, tint: u32) -> usize {
+    let (w, h) = (fb.width as i32, fb.height as i32);
+    let (iw, ih) = (img.width as i32, img.height as i32);
+    let (fx, fy) = ((-at.0).max(0), (-at.1).max(0));
+    let (tx, ty) = ((w - at.0).min(iw), (h - at.1).min(ih));
+    if tx <= fx || ty <= fy || ink == 0 { return 0; }
+    let mut t = std::time::Instant::now();
+    // Caja de lo pintado.
+    let line = |y: i32| &img.pixels[(y * iw + fx) as usize..(y * iw + tx) as usize];
+    let (mut left, mut right, mut top, mut bottom) = (tx, fx, ty, fy);
+    for y in fy..ty {
+        let row = line(y);
+        let Some(a) = row.iter().position(|p| p >> 24 != 0) else { continue };
+        let b = row.iter().rposition(|p| p >> 24 != 0).unwrap_or(a);
+        left = left.min(fx + a as i32); right = right.max(fx + b as i32 + 1);
+        top = top.min(y); bottom = bottom.max(y + 1);
+    }
+    if right <= left { return 0; }
+    // Con 2 px de margen: el borde tiene que verse desde fuera.
+    let (x0, y0) = ((at.0 + left - 2).max(0), (at.1 + top - 2).max(0));
+    let (x1, y1) = ((at.0 + right + 2).min(w), (at.1 + bottom + 2).min(h));
+    let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    mark("forma caja", &mut t);
+    // Cobertura de la forma, de una vez: alfa pintado a 0..=255.
+    let full: Vec<u32> = (0..256).map(|a| (a * 255 / ink as u32).min(255)).collect();
+    let mut cover = vec![0u32; bw * bh];
+    rows(&mut cover, bw, bh, &|y, row| {
+        let iy = y as i32 + y0 - at.1;
+        if iy < 0 || iy >= ih { return; }
+        let (a, b) = ((at.0 - x0).max(0), (at.0 + iw - x0).min(bw as i32));
+        let from = (iy * iw + a + x0 - at.0) as usize;
+        for (out, p) in row[a as usize..b as usize].iter_mut().zip(&img.pixels[from..]) { *out = full[(p >> 24) as usize]; }
+    });
+    let cover_at = |x: usize, y: usize| cover[y * bw + x];
+    let mut under = vec![0u32; bw * bh];
+    let base = &fb.pixels;
+    rows(&mut under, bw, bh, &|y, row| row.copy_from_slice(&base[((y as i32 + y0) * w + x0) as usize..][..bw]));
+    let (mut lum, mut n) = (0, 0);
+    for y in (0..bh).step_by(8) { for x in (0..bw).step_by(8) { if cover_at(x, y) > 0 { lum += light_of(under[y * bw + x]); n += 1; } } }
+    let lift = if lum > n * 153 { -6.0 } else { 22.0 };
+    let rim = (bh as f32 * 0.08).clamp(10.0, 30.0);
+    let (bend, pull) = (rim * 0.34, 1.0 - 1.0 / 1.30);
+    let (cx, cy) = (bw as f32 / 2.0, bh as f32 / 2.0);
+    let ta = (tint >> 24 & 255) as f32 / 255.0;
+    let ink_of = [tint >> 16 & 255, tint >> 8 & 255, tint & 255].map(|c| c as f32);
+    // Lejos del borde, el color final solo depende del de debajo.
+    let deep: [Vec<u32>; 3] = std::array::from_fn(|c| (0..256).map(|v| {
+        let a = ta * 0.28;
+        ((v as f32 + lift) * (1.0 - a) + ink_of[c] * a).clamp(0.0, 255.0).round() as u32
+    }).collect());
+    let columns: Vec<(usize, u32)> = (0..bw).map(|x| {
+        let px = x as f32 + 0.5;
+        let f = (px - (px - cx) * pull - 0.5).clamp(0.0, bw as f32 - 1.001);
+        (f as usize, (f.fract() * 256.0) as u32)
+    }).collect();
+    let sample = |x: f32, y: f32| {
+        let (x, y) = ((x - 0.5).clamp(0.0, bw as f32 - 1.001), (y - 0.5).clamp(0.0, bh as f32 - 1.001));
+        let (i, tx, ty) = (y as usize * bw + x as usize, (x.fract() * 256.0) as u32, (y.fract() * 256.0) as u32);
+        lerp(lerp(under[i], under[i + 1], tx), lerp(under[i + bw], under[i + bw + 1], tx), ty)
+    };
+    mark("forma fondo", &mut t);
+    // La distancia al borde solo importa hasta `rim`: cada franja la calcula
+    // por su cuenta, mirando `rim` filas más arriba y más abajo.
+    let reach = rim.ceil() as usize + 2;
+    let bands = crate::pool::cores().min(bh.div_ceil(reach)).max(1);
+    let band = bh.div_ceil(bands);
+    let all = Shared(fb.pixels.as_mut_ptr(), fb.pixels.len());
+    crate::pool::run(bands, &|n| {
+        let (from, to) = ((n * band).min(bh), ((n + 1) * band).min(bh));
+        if from >= to { return; }
+        let (first, end) = (from.saturating_sub(reach), (to + reach).min(bh));
+        // En décimas de píxel: recto 10, en diagonal 14.
+        const FAR: u16 = 20_000;
+        let mut dist = vec![0u16; bw * (end - first)];
+        for y in first..end {
+            let i0 = (y - first) * bw;
+            for (x, c) in cover[y * bw..][..bw].iter().enumerate() {
+                if *c < 128 { continue; }
+                let i = i0 + x;
+                let mut d = FAR;
+                if x > 0 { d = d.min(dist[i - 1] + 10); }
+                if y > first {
+                    d = d.min(dist[i - bw] + 10);
+                    if x > 0 { d = d.min(dist[i - bw - 1] + 14); }
+                    if x + 1 < bw { d = d.min(dist[i - bw + 1] + 14); }
+                }
+                dist[i] = d;
+            }
+        }
+        for y in (first..end).rev() {
+            let i0 = (y - first) * bw;
+            for x in (0..bw).rev() {
+                let i = i0 + x;
+                let mut d = dist[i];
+                if d <= 10 { continue; }
+                if x + 1 < bw { d = d.min(dist[i + 1] + 10); }
+                if y + 1 < end {
+                    d = d.min(dist[i + bw] + 10);
+                    if x + 1 < bw { d = d.min(dist[i + bw + 1] + 14); }
+                    if x > 0 { d = d.min(dist[i + bw - 1] + 14); }
+                }
+                dist[i] = d;
+            }
+        }
+        let limit = (rim * 10.0) as u16;
+        for y in from..to {
+            // SAFETY: cada fila es de una sola franja.
+            let out = unsafe { all.part(((y as i32 + y0) * w + x0) as usize, bw) };
+            let py = y as f32 + 0.5;
+            let f = (py - (py - cy) * pull - 0.5).clamp(0.0, bh as f32 - 1.001);
+            let (iy, ty) = (f as usize, (f.fract() * 256.0) as u32);
+            let (a, b) = (&under[iy * bw..][..bw], &under[(iy + 1) * bw..][..bw]);
+            let i0 = (y - first) * bw;
+            for x in 0..bw {
+                let d = dist[i0 + x];
+                if d >= limit {
+                    let (ix, tx) = columns[x];
+                    let p = lerp(lerp(a[ix], a[ix + 1], tx), lerp(b[ix], b[ix + 1], tx), ty);
+                    out[x] = 0xff00_0000 | deep[0][(p >> 16 & 255) as usize] << 16
+                        | deep[1][(p >> 8 & 255) as usize] << 8 | deep[2][(p & 255) as usize];
+                    continue;
+                }
+                let cover = cover_at(x, y);
+                if cover == 0 { continue; }
+                let at = |x: usize, y: usize| dist[(y - first) * bw + x].min(FAR) as f32;
+                let gx = at((x + 1).min(bw - 1), y) - at(x.saturating_sub(1), y);
+                let gy = at(x, (y + 1).min(end - 1)) - at(x, y.saturating_sub(1).max(first));
+                let len = length(gx, gy);
+                let (nx, ny) = if len > 0.01 { (-gx / len, -gy / len) } else { (0.0, -1.0) };
+                let (d, px) = (d as f32 / 10.0, x as f32 + 0.5);
+                let lens = (1.0 - d / rim).clamp(0.0, 1.0).powi(2);
+                let shift = bend * lens;
+                let p = sample(px - (px - cx) * pull - nx * shift, py - (py - cy) * pull - ny * shift);
+                let a = ta * (0.20 + 0.08 * (1.0 - lens));
+                let spec = smooth((6.0 - d) / 6.0) * (0.01 + 0.20 * (-ny).max(0.0).powi(2)) * 1.10;
+                let one = |c: usize, v: u32| {
+                    let v = (v as f32 + lift) * (1.0 - a) + ink_of[c] * a;
+                    (v + (255.0 - v) * spec).clamp(0.0, 255.0) as u32
+                };
+                let glass = 0xff00_0000 | one(0, p >> 16 & 255) << 16 | one(1, p >> 8 & 255) << 8 | one(2, p & 255);
+                out[x] = lerp(out[x], glass, cover + (cover >> 7));
+            }
+        }
+    });
+    mark("forma cristal", &mut t);
+    bw * bh
+}
+
+/// El cristal de una forma quieta (las cifras del reloj): si ni ella ni lo de
+/// debajo han cambiado, vale el del fotograma anterior.
+#[derive(Default)]
+pub(crate) struct Still { key: String, mask: Vec<u8>, area: Rect, under: Vec<u32>, glass: Vec<u32> }
+
+impl Still {
+    /// `mask` dibuja la forma a pantalla completa; `render` la hace de cristal.
+    pub fn draw(&mut self, fb: &mut Framebuffer, key: String, mask: &dyn Fn() -> Vec<u8>, render: &dyn Fn(&mut [u32], &[u8])) {
+        let (w, h) = (fb.width, fb.height);
+        if self.key != key || self.mask.len() != w * h {
+            self.mask = mask();
+            self.key = key;
+            self.under.clear();
+            let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
+            for (y, row) in self.mask.chunks_exact(w).enumerate() {
+                let Some(first) = row.iter().position(|m| *m > 0) else { continue };
+                let last = row.iter().rposition(|m| *m > 0).unwrap_or(first);
+                l = l.min(first); r = r.max(last + 1); t = t.min(y); b = y + 1;
+            }
+            self.area = if r > l { (l as i32, t as i32, (r - l) as i32, (b - t) as i32) } else { (0, 0, 0, 0) };
+        }
+        // La lente mira hasta 2 px fuera de la caja.
+        let (x0, y0) = ((self.area.0 as usize).saturating_sub(2), (self.area.1 as usize).saturating_sub(2));
+        let (x1, y1) = ((self.area.0 + self.area.2 + 2) as usize, (self.area.1 + self.area.3 + 2) as usize);
+        let (bw, y1) = (x1.min(w) - x0, y1.min(h));
+        if self.area.2 == 0 { return; }
+        let same = self.under.len() == bw * (y1 - y0)
+            && (y0..y1).all(|y| fb.pixels[y * w + x0..][..bw] == self.under[(y - y0) * bw..][..bw]);
+        if same {
+            for y in y0..y1 { fb.pixels[y * w + x0..][..bw].copy_from_slice(&self.glass[(y - y0) * bw..][..bw]); }
+            return;
+        }
+        let grab = |from: &[u32], to: &mut Vec<u32>| {
+            to.clear();
+            for y in y0..y1 { to.extend_from_slice(&from[y * w + x0..][..bw]); }
+        };
+        grab(&fb.pixels, &mut self.under);
+        render(&mut fb.pixels, &self.mask);
+        grab(&fb.pixels, &mut self.glass);
     }
 }
 

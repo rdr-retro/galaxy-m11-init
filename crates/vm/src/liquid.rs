@@ -90,6 +90,12 @@ struct Compositor {
 
 thread_local! {
     static COMPOSITOR: RefCell<Option<Compositor>> = const { RefCell::new(None) };
+    /// Formas quietas de cristal, por vista.
+    static STILL: RefCell<std::collections::HashMap<u32, crate::shade_glass::Still>> = Default::default();
+    /// Elementos y máscaras de la última línea del registro.
+    static LOGGED: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    /// El fondo de pantalla a su tamaño, para no copiarlo en cada fotograma.
+    static WALL: RefCell<(usize, usize, Vec<u32>)> = const { RefCell::new((0, 0, Vec::new())) };
 }
 
 /// RAM total en MB desde /proc/meminfo (0 si no se puede leer: el
@@ -263,31 +269,6 @@ fn parse_mask_tag(tag: &str) -> Option<(u32, Option<u8>)> {
         }
     }
     Some((tint, canvas))
-}
-
-/// Máscara desde el alfa del lienzo propio de la vista, escalado
-/// desde el alfa bajo con que pintó su forma a cobertura completa
-/// (el antialias del borde se conserva al escalar).
-fn canvas_mask(node: &ViewNode, img: &crate::gui::GuiImage, alpha: u8,
-               width: usize, height: usize) -> Vec<u8> {
-    let mut mask = vec![0u8; width * height];
-    let (x0, y0) = (node.bounds.0, node.bounds.1);
-    for y in 0..img.height {
-        let sy = y0 + y as i32;
-        if sy < 0 || sy >= height as i32 {
-            continue;
-        }
-        for x in 0..img.width {
-            let sx = x0 + x as i32;
-            if sx < 0 || sx >= width as i32 {
-                continue;
-            }
-            let a = (img.pixels[y * img.width + x] >> 24) as u32;
-            mask[sy as usize * width + sx as usize] =
-                (a * 255 / alpha as u32).min(255) as u8;
-        }
-    }
-    mask
 }
 
 fn collect(vm: &Vm, node: &ViewNode, density: f32, out: &mut Vec<GlassElement>,
@@ -472,12 +453,13 @@ fn take_fg_discs(pixels: &mut [u32], w: usize, h: usize,
     if discs.is_empty() {
         return Vec::new();
     }
-    let mut wallpaper = Vec::new();
-    if !crate::gui::wallpaper_frame(w, h, &mut wallpaper)
-        || wallpaper.len() != w * h
-    {
-        return Vec::new();
+    let mut wall = WALL.take();
+    if (wall.0, wall.1) != (w, h) {
+        wall = (w, h, Vec::new());
+        crate::gui::wallpaper_frame(w, h, &mut wall.2);
     }
+    if wall.2.len() != w * h { return Vec::new(); }
+    let wallpaper = &wall.2;
     let mut saved = Vec::new();
     for (cx, cy, r, alpha) in discs {
         let x0 = ((cx - r).floor() as i32).max(0);
@@ -512,6 +494,7 @@ fn take_fg_discs(pixels: &mut [u32], w: usize, h: usize,
             }
         }
     }
+    WALL.set(wall);
     saved
 }
 
@@ -608,44 +591,48 @@ pub(crate) fn composite(vm: &mut Vm, fb: &mut Framebuffer, generation: u64, shad
     // vista (la forma que morfea de la llamada): el cristal sigue
     // la forma de este frame, sin saltos ni recortes.
     let mut mask_pixels = 0usize;
+    let t = std::time::Instant::now();
     for (node, tint, canvas) in &masks {
-        let mask = match canvas.and_then(|a| canvases.get(&node.handle).map(|img| (a, img))) {
-            Some((alpha, img)) => canvas_mask(node, img, alpha, w, h),
-            None => crate::gui::render_node_mask(node, w, h),
-        };
-        let stats = asteroid_liquid_glass::render_glass_mask(
-            &mut fb.pixels, w, h, &mask, quality, 1.0, *tint,
-        );
-        mask_pixels += stats.pixels_touched;
-    }
-    let mut log_line = None;
-    COMPOSITOR.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let comp = slot.get_or_insert_with(|| Compositor {
-            container: GlassContainer::new(quality),
-            quality,
-            logged: false,
+        if let Some((alpha, img)) = canvas.and_then(|a| canvases.get(&node.handle).map(|img| (a, img))) {
+            mask_pixels += crate::shade_glass::shape(fb, (node.bounds.0, node.bounds.1), img, alpha, *tint);
+            continue;
+        }
+        // Las cifras del reloj: casi siempre valen las del fotograma anterior.
+        let mut only = node.clone();
+        only.children.clear();
+        (only.background_image, only.src_image) = (None, None);
+        let key = format!("{tint} {quality:?} {} {only:?}", crate::gui::density());
+        STILL.with_borrow_mut(|all| {
+            if all.len() > 8 { all.clear(); }
+            all.entry(node.handle).or_default().draw(fb, key, &|| crate::gui::render_node_mask(node, w, h), &|pixels, mask| {
+                asteroid_liquid_glass::render_glass_mask(pixels, w, h, mask, quality, 1.0, *tint);
+            });
         });
-        if comp.quality != quality {
-            comp.container = GlassContainer::new(quality);
-            comp.quality = quality;
-        }
-        comp.container.set_elements(elements);
-        let stats = comp.container.render_in_place(&mut fb.pixels, w, h, generation);
-        if !comp.logged {
-            comp.logged = true;
-            log_line = Some(format!(
-                "Liquid Glass: {} elemento(s) y {} máscara(s) de la app \
-                 compuestos por el sistema ({quality:?}, backdrop {} bytes, \
-                 snapshot {} bytes, {} píxeles de máscara)",
-                comp.container.elements().len(),
-                masks.len(),
-                stats.buffer_bytes,
-                stats.scratch_bytes,
-                mask_pixels,
-            ));
-        }
-    });
+    }
+    vm.profile("glass formas", t);
+    let t = std::time::Instant::now();
+    let (pills, elements): (Vec<_>, Vec<_>) = elements.into_iter().partition(crate::shade_glass::is_pill);
+    let count = pills.len() + elements.len();
+    let mut stats = asteroid_liquid_glass::Stats::default();
+    if !elements.is_empty() {
+        COMPOSITOR.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.as_ref().is_none_or(|c| c.quality != quality) {
+                *slot = Some(Compositor { container: GlassContainer::new(quality), quality, logged: false });
+            }
+            let Some(comp) = slot.as_mut() else { return };
+            comp.container.set_elements(elements);
+            stats = comp.container.render_in_place(&mut fb.pixels, w, h, generation);
+        });
+    }
+    for e in &pills { crate::shade_glass::pill(fb, e); }
+    vm.profile("glass píldoras", t);
+    let log_line = (LOGGED.replace((count, masks.len())) != (count, masks.len())).then(|| format!(
+        "Liquid Glass: {count} elemento(s) y {} máscara(s) de la app \
+         compuestos por el sistema ({quality:?}, backdrop {} bytes, \
+         snapshot {} bytes, {mask_pixels} píxeles de máscara)",
+        masks.len(), stats.buffer_bytes, stats.scratch_bytes,
+    ));
     if let Some(line) = log_line {
         vm.log_framework(line);
     }
