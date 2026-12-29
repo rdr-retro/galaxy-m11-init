@@ -701,7 +701,7 @@ pub use power_menu::{power_menu_hit, PowerAction, PowerMenuHit, PowerPanel, POWE
 pub use systemui17::{apply_brightness, brightness_position, draw_nav_bar_17, draw_shade_17, draw_shade_17_content, draw_status_bar_17, draw_status_bar_17_glass, parse_path_data, qs_state, set_lock_dark, lock_dark, set_qs_state, shade_layout, QsState, QS_TILES, QS_TILE_LABELS};
 #[cfg(test)]
 pub(crate) use systemui17::draw_vector;
-pub(crate) use systemui17::fill_round;
+pub(crate) use systemui17::{fill_round, software_dim};
 pub use keyguard::{draw_lock_bar, render_keyguard, Keyguard, KeyguardEvent, LockCard};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -7813,6 +7813,21 @@ pub(crate) fn draw_system(
         draw_recents(&mut fb, items);
     }
     apply_brightness(&mut fb);
+    fb
+}
+
+/// La cortina a `fraction` de su recorrido sobre lo preparado en `glass`:
+/// ni la app ni su desenfoque se vuelven a hacer.
+pub(crate) fn draw_shade_glass(glass: &mut crate::shade_glass::ShadeGlass, mut pixels: Vec<u32>, width: usize, height: usize,
+    notifications: &[NotificationItem], state: &StatusBarState, fraction: f32) -> Framebuffer {
+    pixels.resize(width * height, 0);
+    let tall = height as i32;
+    let reveal = (fraction.clamp(0.0, 1.0) * tall as f32).round() as i32;
+    let radius = crate::liquid::shade_radius(reveal, tall, density());
+    glass.panel(&mut pixels, reveal, radius, crate::liquid::shade_wallpaper_mix(reveal, tall));
+    let mut fb = Framebuffer { width, height, pixels, rec: None };
+    draw_shade_17_content(&mut fb, width as i32, tall, notifications, state, reveal);
+    glass.close_bottom(&mut fb.pixels, reveal, radius);
     fb
 }
 

@@ -679,7 +679,7 @@ pub(crate) fn take_shade_log() -> Option<String> {
 /// se sube, el radio aparece y crece suave (smoothstep) hasta
 /// los 28 dp completos cuando el borde se ha separado 28 dp del
 /// fondo, siguiendo al dedo sin salto en ningún punto.
-fn shade_radius(reveal: i32, shade_h: i32, density: f32) -> f32 {
+pub(crate) fn shade_radius(reveal: i32, shade_h: i32, density: f32) -> f32 {
     let max_radius = 28.0 * density;
     let gap = (shade_h - reveal).max(0) as f32;
     let t = (gap / max_radius).clamp(0.0, 1.0);
@@ -863,36 +863,17 @@ pub(crate) fn composite_shade(fb: &mut Framebuffer, reveal: i32, shade_h: i32) -
     true
 }
 
-thread_local! {
-    static BUTTONS_COMPOSITOR: RefCell<Option<Compositor>> = const { RefCell::new(None) };
+/// Botones y tarjetas de la cortina: (x, y, ancho, alto) y radio, hasta la
+/// fila `bottom`. Falso si no hay cristal: el llamador los pinta sólidos.
+pub(crate) fn composite_shade_buttons(fb: &mut Framebuffer, shapes: &[((i32, i32, i32, i32), i32)], bottom: i32) -> bool {
+    if fb.rec.is_some() || fb.pixels.len() != fb.width * fb.height || !shade_glass_on() { return false; }
+    crate::shade_glass::buttons(fb, shapes, bottom);
+    true
 }
 
-/// Botones y tarjetas de la cortina: (x, y, ancho, alto) y radio. Mismo
-/// material limpio que el dock, sobre el panel ya desenfocado. Falso si
-/// no hay cristal: el llamador pinta los botones sólidos.
-pub(crate) fn composite_shade_buttons(fb: &mut Framebuffer, shapes: &[((i32, i32, i32, i32), i32)]) -> bool {
-    if fb.rec.is_some() || fb.pixels.len() != fb.width * fb.height { return false; }
-    let (w, h) = (fb.width, fb.height);
-    let Some(quality) = pick_quality(w * h) else { return false };
-    let elements = shapes.iter().filter(|(r, _)| r.1 + r.3 > 0 && r.1 < h as i32).map(|&(r, radius)| {
-        let mut el = GlassElement::capsule(r.0 as f32, r.1 as f32, r.2 as f32, r.3 as f32);
-        el.radius = (radius as f32).min(el.h / 2.0);
-        el.clean = true;
-        el.no_shade = true;
-        el.interactive = true;
-        el
-    }).collect::<Vec<_>>();
-    if elements.is_empty() { return true; }
-    BUTTONS_COMPOSITOR.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if slot.as_ref().is_none_or(|c| c.quality != quality) {
-            *slot = Some(Compositor { container: GlassContainer::new(quality), quality, logged: true });
-        }
-        let Some(comp) = slot.as_mut() else { return };
-        comp.container.set_elements(elements);
-        comp.container.render_in_place(&mut fb.pixels, w, h, 0);
-    });
-    true
+/// ¿Hay cristal de verdad en la cortina? `ASTEROID_LIQUID_GLASS=off` lo apaga.
+pub(crate) fn shade_glass_on() -> bool {
+    std::env::var_os("ASTEROID_LIQUID_GLASS").is_none_or(|v| v != "off")
 }
 
 thread_local! {

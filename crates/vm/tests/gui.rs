@@ -224,7 +224,7 @@ fn classic_white_status_bar_and_shade() {
     let px = |x: i32, y: i32| fb.pixels[(y * 320 + x) as usize];
     // Cristal sin tinte oscuro (Raúl, 2026-12-29): se ve el fondo.
     let p = px(2, l.tiles[0].1 - 4);
-    assert!((p >> 8 & 255) > 0x90, "la cortina oscurece el fondo: {p:08x}");
+    assert!((p & 255) > 0x90, "la cortina oscurece el fondo: {p:08x}");
     let (r0, t1) = (l.rows[0], l.tiles[1]);
     assert_ne!(px(r0.0 + r0.2 / 2, r0.1 + 2), 0xff0f_1013, "tarjeta de notificación");
     assert_ne!(px(t1.0 + t1.2 / 2, t1.1 + 2), px(2, t1.1 + 2), "baldosa QS");

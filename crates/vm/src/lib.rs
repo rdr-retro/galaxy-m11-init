@@ -301,6 +301,7 @@ pub mod elems;
 mod gestures17;
 pub mod camera;
 mod liquid;
+pub mod shade_glass;
 mod dialogs17;
 mod layoutwatch17;
 mod photos17;
@@ -405,6 +406,11 @@ mod thread;
 mod executor17;
 mod fd17;
 mod uri17;
+
+fn clear_dirty(node: &mut gui::ViewNode) {
+    node.dirty_rect = None;
+    for child in &mut node.children { clear_dirty(child); }
+}
 
 /// Las pruebas que cambian el perfil, global en el proceso, van por turnos.
 #[cfg(test)]
@@ -1072,6 +1078,16 @@ pub struct Vm {
     /// Último fotograma pintado en CPU por llevar cristal visible:
     /// si el modo cambia, hay que redibujar aunque la huella no.
     last_glass_cpu: bool,
+    /// Cortina de cristal: lo preparado y la huella de la app de debajo.
+    shade_glass: shade_glass::ShadeGlass,
+    shade_base_print: u64,
+    /// La app de debajo ya vale para lo que queda de gesto.
+    shade_base_ready: bool,
+    /// Se está dibujando la app sin cortina, para ponerla debajo.
+    shade_base_pass: bool,
+    /// Huella de la app en `last_frame`, si es una pantalla limpia.
+    plain_frame_print: Option<u64>,
+    shade_frames: Vec<Arc<gui::Framebuffer>>,
     /// `postInvalidateOnAnimation` dentro de `onDraw`: otro fotograma
     /// después del que se está dibujando.
     next_frame: bool,
@@ -1503,6 +1519,12 @@ impl Vm {
             drawer_canvas: None,
             force_render: true,
             last_glass_cpu: false,
+            shade_glass: Default::default(),
+            shade_base_print: 0,
+            shade_base_ready: false,
+            shade_base_pass: false,
+            plain_frame_print: None,
+            shade_frames: Vec::new(),
             next_frame: false,
             last_frame: None,
             fade_base: None,
@@ -3438,7 +3460,7 @@ impl Vm {
     /// battery charge animation runs). Cheap walk, no drawing:
     /// this is what lets an idle desktop skip rendering entirely
     /// instead of repainting 720x1560 every 16ms on the M11.
-    fn frame_fingerprint(&self) -> u64 {
+    fn frame_fingerprints(&self) -> (u64, u64) {
         fn mix(h: &mut u64, v: u64) {
             *h ^= v.wrapping_add(0x9e37_79b9_7f4a_7c15);
             *h = (*h).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -3544,8 +3566,7 @@ impl Vm {
         let mut h = 0xcbf2_9ce4_8422_2325u64;
         mix_str(&mut h, &self.window_title);
         mix_str(&mut h, self.toast_text.as_deref().unwrap_or(""));
-        for b in [self.status_bar, self.shade_open, self.keyboard_open, self.nav_bar, self.recents_open] { mix(&mut h, b as u64); }
-        mix(&mut h, self.shade_fraction.to_bits() as u64);
+        for b in [self.status_bar, self.keyboard_open, self.nav_bar, self.recents_open] { mix(&mut h, b as u64); }
         mix(&mut h, self.recent_tasks.len() as u64);
         for r in &self.recent_tasks {
             mix_str(&mut h, &r.package);
@@ -3587,7 +3608,75 @@ impl Vm {
             for i in &m.panel.items { mix_str(&mut h, i); }
         }
         if let Some(root) = &self.content_view { walk(&mut h, root); }
-        h
+        let app = h;
+        mix(&mut h, self.shade_open as u64);
+        mix(&mut h, self.shade_fraction.to_bits() as u64);
+        (app, h)
+    }
+
+    fn frame_fingerprint(&self) -> u64 { self.frame_fingerprints().1 }
+
+    /// Fotograma con la cortina a la vista. La app de debajo se dibuja una
+    /// vez al empezar el gesto; abierta del todo ni se ve. `None`: que lo
+    /// haga el camino general.
+    fn shade_frame(&mut self, width: usize, height: usize, app: u64, print: u64, locked: bool) -> Option<FrameState> {
+        if self.shade_base_pass { return None; }
+        if self.shade_fraction <= 0.001 || !self.status_bar || locked || self.recents_open || self.power_menu
+            || self.active_dialog.is_some() || self.active_menu.is_some() || self.search_dialog.is_some() || self.keyboard_open()
+            || self.transition.is_some() || self.overlay_since.is_some() || gui::software_dim() || !liquid::shade_glass_on()
+            || !self.shade_glass.prepare(width, height, self.density)
+        {
+            self.shade_base_ready = false;
+            return None;
+        }
+        let open = self.shade_fraction >= 0.9999;
+        if open {
+            self.shade_base_ready = false;
+            // La app ha cambiado sin verse: ya se dibujará al subir.
+            if self.services.layout_requested { self.shade_base(width, height); }
+            if self.tree_has_dirty_rect() {
+                self.shade_glass.forget_base();
+                if let Some(root) = self.content_view.as_mut() { clear_dirty(root); }
+            }
+        } else if !self.shade_base_ready || !self.shade_glass.has_base() {
+            if !self.shade_glass.has_base() || self.shade_base_print != app {
+                let ready = self.last_frame.clone().filter(|f| self.plain_frame_print == Some(app)
+                    && (f.width, f.height) == (width, height) && f.pixels.len() == width * height);
+                match ready {
+                    Some(frame) => self.shade_glass.set_base(frame, self.density),
+                    None => if !self.shade_base(width, height) { return None; },
+                }
+                self.shade_base_print = app;
+            }
+            self.shade_base_ready = true;
+        }
+        let items: Vec<gui::NotificationItem> = self.notifications.iter().map(|n| n.item.clone()).collect();
+        let spare = self.shade_frames.iter().position(|f| Arc::strong_count(f) == 1)
+            .and_then(|i| Arc::into_inner(self.shade_frames.swap_remove(i))).map_or_else(Vec::new, |f| f.pixels);
+        let mut fb = gui::draw_shade_glass(&mut self.shade_glass, spare, width, height, &items, &self.status_state, self.shade_fraction);
+        fb.seal();
+        let fb = Arc::new(fb);
+        if self.shade_frames.len() == 3 { self.shade_frames.remove(0); }
+        self.shade_frames.push(fb.clone());
+        self.last_frame_fingerprint = Some(print);
+        self.last_frame_size = (width, height, self.density.to_bits());
+        self.force_render = std::mem::take(&mut self.next_frame);
+        Some(FrameState::Drawn(fb))
+    }
+
+    /// Dibuja la app como si no hubiera cortina y la deja debajo del cristal.
+    fn shade_base(&mut self, width: usize, height: usize) -> bool {
+        let kept = (self.shade_fraction, self.shade_open, self.shade_anim.take());
+        (self.shade_fraction, self.shade_open, self.shade_base_pass) = (0.0, false, true);
+        let out = self.render_gui_inner_timed(width, height, true);
+        self.shade_base_pass = false;
+        (self.shade_fraction, self.shade_open, self.shade_anim) = kept;
+        crate::record::set_glass_cpu_frame(true);
+        self.last_glass_cpu = true;
+        match out {
+            FrameState::Drawn(fb) if fb.pixels.len() == width * height => { self.shade_glass.set_base(fb, self.density); true }
+            _ => false,
+        }
     }
 
     fn tree_has_dirty_rect(&self) -> bool {
@@ -3691,7 +3780,7 @@ impl Vm {
         // como imagen; sin cristal, la ruta GPU de órdenes de
         // siempre, sin coste. En el M11 v97 el cristal se saltaba
         // en grabación y el dock desaparecía (Raúl, 2026-12-28).
-        let glass_cpu = self.shade_fraction > 0.001 || liquid::tree_has_glass(self);
+        let glass_cpu = self.shade_base_pass || self.shade_fraction > 0.001 || liquid::tree_has_glass(self);
         crate::record::set_glass_cpu_frame(glass_cpu);
         if glass_cpu != self.last_glass_cpu {
             self.last_glass_cpu = glass_cpu;
@@ -3730,7 +3819,7 @@ impl Vm {
         }
         self.sync_windows();
         self.sync_view_visibility();
-        let t=std::time::Instant::now(); let fingerprint = self.frame_fingerprint(); self.profile("render fingerprint",t);
+        let t=std::time::Instant::now(); let (app_print, fingerprint) = self.frame_fingerprints(); self.profile("render fingerprint",t);
         let size_key = (width, height, self.density.to_bits());
         if self.drawer_canvas.is_some() && (self.drawer_drag.is_none() || executed
             || self.services.layout_requested || self.tree_has_dirty_rect()
@@ -3751,6 +3840,7 @@ impl Vm {
         {
             return FrameState::Unchanged;
         }
+        if let Some(frame) = self.shade_frame(width, height, app_print, fingerprint, locked) { return frame; }
         // Modern themes (AppCompat/Material, android:windowNoTitle)
         // have no framework title bar: the app draws its own toolbar.
         // "\u{0}" tells the renderer: no title bar, but not the HOME
@@ -3971,6 +4061,9 @@ impl Vm {
         }
         if self.overlay_since.is_none() { self.fade_base = None; }
         fb.seal();
+        // Lo que ya está en pantalla vale de fondo si baja la cortina.
+        self.plain_frame_print = (shade <= 0.001 && !fb.recorded() && self.transition.is_none() && self.overlay_since.is_none())
+            .then_some(app_print);
         let fb = std::sync::Arc::new(fb);
         if let Some(old) = self.last_frame.replace(fb.clone()) {
             if self.old_frames.len() == 4 { self.old_frames.remove(0); }
@@ -3980,10 +4073,6 @@ impl Vm {
             self.drawer_canvas = None;
         }
         // The frame honoured every invalidate(): dirty rects clear.
-        fn clear_dirty(node: &mut gui::ViewNode) {
-            node.dirty_rect = None;
-            for child in &mut node.children { clear_dirty(child); }
-        }
         if let Some(root) = self.content_view.as_mut() {
             clear_dirty(root);
         }

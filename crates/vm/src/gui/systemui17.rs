@@ -604,8 +604,6 @@ const QS_SETTINGS: &str = "M433,880Q406,880 386.5,862Q367,844 363,818L354,752Q34
 const QS_BRIGHTNESS: &str = "M346,800L240,800Q207,800 183.5,776.5Q160,753 160,720L160,614L83,536Q72,524 66,509.5Q60,495 60,480Q60,465 66,450.5Q72,436 83,424L160,346L160,240Q160,207 183.5,183.5Q207,160 240,160L346,160L424,83Q436,72 450.5,66Q465,60 480,60Q495,60 509.5,66Q524,72 536,83L614,160L720,160Q753,160 776.5,183.5Q800,207 800,240L800,346L877,424Q888,436 894,450.5Q900,465 900,480Q900,495 894,509.5Q888,524 877,536L800,614L800,720Q800,753 776.5,776.5Q753,800 720,800L614,800L536,877Q524,888 509.5,894Q495,900 480,900Q465,900 450.5,894Q436,888 424,877L346,800ZM480,680Q563,680 621.5,621.5Q680,563 680,480Q680,397 621.5,338.5Q563,280 480,280Q397,280 338.5,338.5Q280,397 280,480Q280,563 338.5,621.5Q397,680 480,680ZM480,600Q430,600 395,565Q360,530 360,480Q360,430 395,395Q430,360 480,360Q530,360 565,395Q600,430 600,480Q600,530 565,565Q530,600 480,600Z";
 
 // Material 3 dark system palette (SystemUI shade on Android 16/17).
-/// Velo de los botones de cristal: claro, nunca oscuro.
-const GLASS_VEIL: u32 = 0x33ff_ffff;
 const SHADE_SCRIM: u32 = 0xff0f_1013;
 const TILE_OFF: u32 = 0xff33_3438;
 const TILE_ON: u32 = 0xffa8_c7fa;
@@ -805,7 +803,10 @@ pub fn fill_round(fb: &mut Framebuffer, r: R, radius: i32, color: u32) {
             fb.fill_rect(x, yy, w, 1, color);
             continue;
         }
-        for xx in x.max(0)..(x + w).min(fb.width as i32) {
+        // Entre las esquinas la cobertura es siempre 1.
+        let (from, to) = ((x as f32 + rad).ceil() as i32, (x as f32 + w as f32 - rad).floor() as i32);
+        if to > from { fb.fill_rect(from, yy, to - from, 1, color); }
+        for xx in (x.max(0)..(x + w).min(fb.width as i32)).filter(|xx| to <= from || *xx < from || *xx >= to) {
             let fx = xx as f32 + 0.5;
             let dx = if fx < x as f32 + rad { x as f32 + rad - fx } else if fx > (x + w) as f32 - rad { fx - ((x + w) as f32 - rad) } else { 0.0 };
             let d = (dx * dx + dy * dy).sqrt();
@@ -926,18 +927,19 @@ fn shade_content(fb: &mut Framebuffer, width: i32, height: i32, notifications: &
     shapes.extend(l.tiles.iter().enumerate().filter(|(i, _)| !tile_on(*i, state, &qs)).map(|(_, t)| (*t, dp(20.0))));
     shapes.extend(l.rows.iter().enumerate().map(|(i, r)| (*r, row_radius(i))));
     shapes.extend(l.clear.map(|c| (c, c.3 / 2)));
-    let glass = glass && crate::liquid::composite_shade_buttons(fb, &shapes);
-    if glass {
-        for (r, radius) in &shapes { fill_round(fb, *r, *radius, GLASS_VEIL); }
-    }
+    let glass = glass && crate::liquid::composite_shade_buttons(fb, &shapes, panel_bottom);
+    // Lo que aún no ha asomado no se dibuja.
+    let hidden = |r: &R| r.1 >= panel_bottom || r.1 + r.3 <= 0;
     let inks = |fb: &Framebuffer, r: R| if glass { ink_over(fb, r) } else { (TEXT_PRIMARY, TEXT_SECONDARY) };
     let solid = |fb: &mut Framebuffer, r: R, radius: i32, color: u32| if !glass { fill_round(fb, r, radius, color) };
     // Header.
     let (clock, _) = host_clock();
     let head = inks(fb, (l.clock.0, l.clock.1, dp(140.0), dp(60.0)));
-    draw_text(fb, (0, l.clock.1, width, dp(64.0)), l.clock.0, l.clock.1, &clock, sp(34.0), false, head.0);
     let date = spanish_date();
-    draw_text(fb, (0, l.clock.1, width, dp(64.0)), l.clock.0 + dp(2.0), l.clock.1 + line_height(sp(34.0)), &date, sp(14.0), false, head.1);
+    stamp(fb, glass, &format!("hora {clock} {date} {head:?}"), (l.clock.0, l.clock.1, dp(170.0), dp(64.0)), &|fb, r| {
+        draw_text(fb, r, r.0, r.1, &clock, sp(34.0), false, head.0);
+        draw_text(fb, r, r.0 + dp(2.0), r.1 + line_height(sp(34.0)), &date, sp(14.0), false, head.1);
+    });
     // Luna: encendida cuando el bloqueo va en oscuro.
     let fg = if lock_dark() {
         fill_round(fb, l.theme, l.theme.2 / 2, TILE_ON);
@@ -947,14 +949,18 @@ fn shade_content(fb: &mut Framebuffer, width: i32, height: i32, notifications: &
         inks(fb, l.theme).0
     };
     let s = dp(20.0) as f32;
-    let at = (l.theme.0 as f32 + (l.theme.2 as f32 - s) / 2.0, l.theme.1 as f32 + (l.theme.3 as f32 - s) / 2.0, s, s);
+    stamp(fb, glass, &format!("luna {fg}"), l.theme, &|fb, r| {
+    let at = (r.0 as f32 + (r.2 as f32 - s) / 2.0, r.1 as f32 + (r.3 as f32 - s) / 2.0, s, s);
     draw_vector(fb, &[("M12,3A9,9 0 1 0 21,12C21,11.5 21,11.1 20.9,10.6A5.4,5.4 0 0 1 13.4,3.1C12.9,3 12.5,3 12,3Z", fg)], 24.0, 24.0, at, false);
+    });
     for (r, d) in [(l.settings, QS_SETTINGS), (l.power, QS_POWER)] {
         solid(fb, r, r.2 / 2, TILE_OFF);
         let ink = inks(fb, r).0;
         let s = dp(20.0) as f32;
-        let (cx, cy) = (r.0 as f32 + r.2 as f32 / 2.0, r.1 as f32 + r.3 as f32 / 2.0);
-        draw_vector(fb, &[(d, ink)], 960.0, 960.0, (cx - s / 2.0, cy - s / 2.0, s, s), false);
+        stamp(fb, glass, &format!("botón {} {ink}", d.len()), r, &|fb, r| {
+            let (cx, cy) = (r.0 as f32 + r.2 as f32 / 2.0, r.1 as f32 + r.3 as f32 / 2.0);
+            draw_vector(fb, &[(d, ink)], 960.0, 960.0, (cx - s / 2.0, cy - s / 2.0, s, s), false);
+        });
     }
     // Brightness slider (track + level fill + sun icon).
     let b = l.brightness;
@@ -962,9 +968,12 @@ fn shade_content(fb: &mut Framebuffer, width: i32, height: i32, notifications: &
     let fw = (b.3 as f32 + (b.2 - b.3) as f32 * (qs.bar as f32 / crate::brightness17::BAR)).round() as i32;
     fill_round(fb, (b.0, b.1, fw, b.3), b.3 / 2, TILE_ON);
     let s = dp(24.0) as f32;
-    draw_vector(fb, &[(QS_BRIGHTNESS, ON_TILE_ON)], 960.0, 960.0, (b.0 as f32 + dp(12.0) as f32, b.1 as f32 + (b.3 as f32 - s) / 2.0, s, s), false);
+    stamp(fb, glass, "brillo", (b.0, b.1, dp(48.0), b.3), &|fb, b| {
+        draw_vector(fb, &[(QS_BRIGHTNESS, ON_TILE_ON)], 960.0, 960.0, (b.0 as f32 + dp(12.0) as f32, b.1 as f32 + (b.3 as f32 - s) / 2.0, s, s), false);
+    });
     // Tiles.
     for (i, t) in l.tiles.iter().enumerate() {
+        if hidden(t) { continue; }
         let on = tile_on(i, state, &qs);
         let (fg, fg2) = if on {
             fill_round(fb, *t, dp(20.0), TILE_ON);
@@ -973,6 +982,8 @@ fn shade_content(fb: &mut Framebuffer, width: i32, height: i32, notifications: &
             solid(fb, *t, dp(20.0), TILE_OFF);
             inks(fb, *t)
         };
+        stamp(fb, glass, &format!("baldosa {i} {on} {fg}"), *t, &|fb, t| {
+        let t = &t;
         let s = dp(24.0) as f32;
         tile_icon(fb, i, on, (t.0 as f32 + dp(16.0) as f32, t.1 as f32 + (t.3 as f32 - s) / 2.0, s, s), fg);
         let tx = t.0 + dp(52.0);
@@ -986,18 +997,22 @@ fn shade_content(fb: &mut Framebuffer, width: i32, height: i32, notifications: &
         };
         let second = truncate_text(&second, maxw, sp(12.5), false);
         draw_text(fb, *t, tx, t.1 + dp(33.0), &second, sp(12.5), false, fg2);
+        });
     }
     // Notifications.
     if let Some(e) = l.empty {
         let msg = "Sin notificaciones";
         let mw = measure_text(msg, sp(14.0), false);
         let ink = inks(fb, (e.0 + (e.2 - mw) / 2, e.1 + dp(12.0), mw, dp(28.0))).1;
-        draw_text(fb, e, e.0 + (e.2 - mw) / 2, e.1 + dp(16.0), msg, sp(14.0), false, ink);
+        stamp(fb, glass, &format!("vacío {ink}"), e, &|fb, e| draw_text(fb, e, e.0 + (e.2 - mw) / 2, e.1 + dp(16.0), msg, sp(14.0), false, ink));
     }
     for (i, (r, n)) in l.rows.iter().zip(notifications).enumerate() {
         // Grouped cards: large radius on the outer corners of the stack.
+        if hidden(r) { continue; }
         solid(fb, *r, row_radius(i), CARD);
         let ink = inks(fb, *r);
+        stamp(fb, glass, &format!("aviso {n:?} {ink:?}"), *r, &|fb, r| {
+        let r = &r;
         draw_notification_icon(fb, r.0 + dp(16.0), r.1 + dp(18.0), dp(36.0), &n.app_label);
         let tx = r.0 + dp(64.0);
         let maxw = r.2 - dp(64.0) - dp(16.0);
@@ -1012,28 +1027,42 @@ fn shade_content(fb: &mut Framebuffer, width: i32, height: i32, notifications: &
             let text = truncate_text(&n.text, maxw, sp(14.0), false);
             draw_text(fb, *r, tx, r.1 + dp(38.0), &text, sp(14.0), false, ink.1);
         }
+        });
     }
     if let Some(c) = l.clear {
         solid(fb, c, c.3 / 2, CARD);
         let ink = inks(fb, c).0;
         let lw = measure_text("Borrar todo", sp(14.0), true);
-        draw_text(fb, c, c.0 + (c.2 - lw) / 2, c.1 + (c.3 - line_height(sp(14.0))) / 2, "Borrar todo", sp(14.0), true, ink);
+        stamp(fb, glass, &format!("borrar {ink}"), c, &|fb, c| draw_text(fb, c, c.0 + (c.2 - lw) / 2, c.1 + (c.3 - line_height(sp(14.0))) / 2, "Borrar todo", sp(14.0), true, ink));
     }
     // Drag handle at the panel's bottom edge.
     let hw = dp(32.0);
     fill_round(fb, ((width - hw) / 2, panel_bottom - dp(10.0), hw, dp(4.0)), dp(2.0), 0xff8e_9099);
     // Hora, wifi y batería: parte de la misma hoja, al mismo paso.
     let ink = if glass { ink_over(fb, (0, dy, width, status_bar_h())).0 } else { 0xffff_ffff };
-    draw_status_glyphs(fb, width, notifications, state, ink, dy);
+    let icons: Vec<&str> = notifications.iter().take(4).map(|n| n.app_label.as_str()).collect();
+    let key = format!("barra {clock} {state:?} {} {} {} {icons:?} {ink}", qs.airplane, qs.bluetooth, crate::phone::state().bars());
+    stamp(fb, glass, &key, (0, dy, width, status_bar_h()), &|fb, r| draw_status_glyphs(fb, width, notifications, state, ink, r.1));
+}
+
+/// Dibuja un elemento de la cortina en `r`. Con cristal se guarda ya
+/// dibujado: al arrastrar solo cambia de sitio. `key` dice todo lo que cambia
+/// su aspecto.
+fn stamp(fb: &mut Framebuffer, glass: bool, key: &str, r: R, draw: &dyn Fn(&mut Framebuffer, R)) {
+    if glass { crate::shade_glass::stamp(fb, key, r, draw) } else { draw(fb, r) }
+}
+
+/// ¿Se oscurece la imagen porque no hay luz de pantalla que bajar?
+pub(crate) fn software_dim() -> bool {
+    let qs = qs_state();
+    !qs.hw_backlight && qs.brightness < 250
 }
 
 /// Software brightness when no backlight driver took the level:
 /// darken the final frame (keeps at least 30% so it stays usable).
 pub fn apply_brightness(fb: &mut Framebuffer) {
+    if !software_dim() { return; }
     let qs = qs_state();
-    if qs.hw_backlight || qs.brightness >= 250 {
-        return;
-    }
     let k = 0.3 + 0.7 * qs.brightness as f32 / 255.0;
     if fb.recorded() {
         return fb.fill_rect(0, 0, fb.width as i32, fb.height as i32, (((1.0 - k) * 255.0) as u32) << 24);

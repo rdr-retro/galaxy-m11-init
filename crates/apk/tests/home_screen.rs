@@ -60,6 +60,22 @@ fn drawer_theme_keyboard_and_home_key() {
     run_for(&mut vm, 500);
     assert_ne!(sheet(&mut vm), LIGHT);
 
+    // La cortina a medio bajar: por debajo, el inicio intacto; al subirla del
+    // todo, todo como estaba.
+    let before = vm.render_gui(W, H).unwrap();
+    vm.shade_touch(0, 360, 4);
+    for y in [100, 300, 500, 700, 780] {
+        vm.shade_touch(1, 360, y);
+        let half = vm.render_gui(W, H).unwrap();
+        let cut = ((vm.shade_fraction() * H as f32).round() as usize + 1) * W;
+        assert!(half.pixels[cut..] == before.pixels[cut..], "la cortina toca lo de debajo en {y}");
+        assert!(half.pixels[..cut - 2 * W] != before.pixels[..cut - 2 * W], "no se ve la cortina en {y}");
+    }
+    vm.set_shade_open(true);
+    assert!(vm.render_gui(W, H).unwrap().pixels != before.pixels);
+    vm.set_shade_open(false);
+    assert!(vm.render_gui(W, H).unwrap().pixels == before.pixels, "el inicio no vuelve igual");
+
     // Subir el dedo abre el cajón; la animación sigue sola al soltar.
     swipe(&mut vm, (360, 1100), (360, 600));
     run_for(&mut vm, 700);
