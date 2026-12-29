@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="es.raul.asteroid.liquidglassdemo"
+    android:versionCode="5"
+    android:versionName="1.4">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37" />
+    <!-- Solo Asteroid anuncia esta feature; en Android normal no está y
+         la app cae a Material Design. No requerida: instala en todas. -->
+    <uses-feature android:name="es.raul.asteroid.liquid_glass" android:required="false" />
+    <application
+        android:label="Liquid Glass demo"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:allowBackup="false">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

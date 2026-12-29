@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 const W: usize = 720;
 const H: usize = 1560;
 const PACKAGE: &str = "es.raul.asteroid.actualizaciones";
-const BUTTON: (i32, i32) = (360, 1340);
+const BUTTON: (i32, i32) = (360, 1436);
 
 /// `OTA_PNG=carpeta` guarda lo que se ve.
 fn look(vm: &mut Vm, name: &str) -> Vec<u32> {

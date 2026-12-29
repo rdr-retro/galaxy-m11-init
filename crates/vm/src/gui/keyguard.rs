@@ -120,7 +120,7 @@ struct Palette {
 }
 
 const DARK: Palette = Palette {
-    veil: 0x7000_0000,
+    veil: 0x0000_0000, // sin velo: fondo perfectisimo (Raul v98)
     clock: 0xffda_e2ff,
     text: 0xffff_ffff,
     card: 0xff18_1920,
@@ -132,7 +132,7 @@ const DARK: Palette = Palette {
 };
 
 const LIGHT: Palette = Palette {
-    veil: 0x73ff_ffff,
+    veil: 0x0000_0000, // sin velo blanquecino (Raul v98)
     clock: 0xff2c_3f6e,
     text: 0xff1b_1b21,
     card: 0xffee_edf6,
@@ -290,14 +290,18 @@ fn draw_lock_status(fb: &mut Framebuffer, state: &StatusBarState, ink: u32) {
 /// Batería, pegada a `right`.
 /// Devuelve su borde izquierdo.
 fn draw_battery(fb: &mut Framebuffer, state: &StatusBarState, ink: u32, right: i32) -> i32 {
+    draw_battery_dy(fb, state, ink, right, 0)
+}
+
+fn draw_battery_dy(fb: &mut Framebuffer, state: &StatusBarState, ink: u32, right: i32, dy: i32) -> i32 {
     let (w, bar_h) = (fb.width as i32, status_bar_h());
     let dim = (ink & 0x00ff_ffff) | 0x5900_0000;
-    let clip = (0, 0, w, bar_h);
-    let mid = bar_h as f32 / 2.0 + dp(STATUS_BAR_DROP_DP) as f32;
+    let clip = (0, dy, w, bar_h);
+    let mid = bar_h as f32 / 2.0 + dp(STATUS_BAR_DROP_DP) as f32 + dy as f32;
     // Batería: cuerpo tenue, nivel encima; cargando, verde con la cifra y el rayo.
     let (bw, bh) = (dp(24.0), dp(13.0));
     let tail = if state.charging { dp(7.0) } else { dp(2.5) };
-    let (bx, by) = (right - tail - bw, (bar_h - bh) / 2 + dp(STATUS_BAR_DROP_DP));
+    let (bx, by) = (right - tail - bw, (bar_h - bh) / 2 + dp(STATUS_BAR_DROP_DP) + dy);
     let body = (bx, by, bw, bh);
     let level = state.battery_percent.min(100) as i32;
     let fill = if state.charging {
@@ -328,12 +332,18 @@ fn draw_battery(fb: &mut Framebuffer, state: &StatusBarState, ink: u32, right: i
 /// Iconos de todo el sistema (bloqueo y barra de estado), de derecha a
 /// izquierda: batería, Wi-Fi, señal o modo avión y Bluetooth.
 pub(super) fn draw_status_icons(fb: &mut Framebuffer, state: &StatusBarState, ink: u32) {
+    draw_status_icons_dy(fb, state, ink, 0);
+}
+
+/// Iconos desplazados en vertical: al bajar la cortina bajan con
+/// ella hasta su posición normal, como en iOS (Raúl 2026-12-28).
+pub(super) fn draw_status_icons_dy(fb: &mut Framebuffer, state: &StatusBarState, ink: u32, dy: i32) {
     let (w, bar_h) = (fb.width as i32, status_bar_h());
     let dim = (ink & 0x00ff_ffff) | 0x5900_0000;
-    let mid = bar_h as f32 / 2.0 + dp(STATUS_BAR_DROP_DP) as f32;
+    let mid = bar_h as f32 / 2.0 + dp(STATUS_BAR_DROP_DP) as f32 + dy as f32;
     let mut right = w - dp(STATUS_BAR_EDGE_DP);
     if !state.battery_unknown {
-        right = draw_battery(fb, state, ink, right) - dp(8.0);
+        right = draw_battery_dy(fb, state, ink, right, dy) - dp(8.0);
     }
     if let Some(level) = state.wifi_level {
         draw_wifi(fb, (right - dp(16.0)) as f32, mid - dp(6.0) as f32, dp(16.0) as f32, level, ink, dim);
@@ -416,13 +426,14 @@ fn layer_key(state: &StatusBarState, cards: &[LockCard], dark: bool, hint: bool,
     h.finish()
 }
 
-/// Lo que sube y se desvanece con el dedo: reloj, tarjetas, candado y aviso.
-fn draw_content(fb: &mut Framebuffer, state: &StatusBarState, cards: &[LockCard], hint: bool, c: &Palette) {
+/// Solo los dígitos del reloj, en su geometría de siempre (grande
+/// en dos líneas sin notificaciones, pequeño con ellas), desplazados
+/// `dy` y con `color`. Sirve para la máscara de glifos del cristal
+/// (blanco: se lee su alfa) y para el reloj sólido de reserva.
+fn draw_clock_only(fb: &mut Framebuffer, cards: bool, dy: f32, color: u32) -> f32 {
     let (w, h) = (fb.width as i32, fb.height as i32);
     let (clock, _) = host_clock();
-    let date = spanish_date();
-    if cards.is_empty() {
-        // Horas sobre minutos, centradas. En pantallas pequeñas, más chico.
+    if !cards {
         let fit = (h as f32 / density() / 640.0).min(w as f32 / density() / 320.0).min(1.0);
         let size = 157.5 * density() * fit;
         let cap = size * 0.711;
@@ -431,12 +442,58 @@ fn draw_content(fb: &mut Framebuffer, state: &StatusBarState, cards: &[LockCard]
         for (i, pair) in clock.split(':').enumerate() {
             let _family = FamilyScope::new(STOROPIA);
             let wide: f32 = pair.chars().map(|ch| clock_glyph(ch, 0.0, 0.0, size).1).sum();
-            draw_clock(fb, pair, (w as f32 - wide) / 2.0, top + cap + line * i as f32, size, c.clock);
+            draw_clock(fb, pair, (w as f32 - wide) / 2.0, top + cap + line * i as f32 + dy, size, color);
         }
-        centred(fb, (top + line + cap + 45.0 * density() * fit) as i32, &date, sp(16.0), c);
+        0.0
     } else {
         let size = 86.5 * density();
-        let wide = draw_clock(fb, &clock, dp(26.0) as f32, dp(130.0) as f32, size, c.clock);
+        draw_clock(fb, &clock, dp(26.0) as f32, dp(130.0) as f32 + dy, size, color)
+    }
+}
+
+/// Máscara de cobertura de los glifos del reloj (alfa del texto
+/// renderizado), cacheada por hora/tamaño: el cristal de la fuente
+/// vive dentro de esta forma, no en un rectángulo detrás.
+fn clock_mask(width: usize, height: usize, cards: bool) -> Vec<u8> {
+    thread_local! {
+        static MASK: std::cell::RefCell<(u64, Vec<u8>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+    }
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (host_clock().0, cards, width, height, density().to_bits()).hash(&mut hasher);
+    let key = hasher.finish();
+    MASK.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.0 != key || m.1.len() != width * height {
+            let mut layer = Framebuffer::new(width, height, 0);
+            draw_clock_only(&mut layer, cards, 0.0, 0xffff_ffff);
+            *m = (key, layer.pixels.iter().map(|p| (p >> 24) as u8).collect());
+        }
+        m.1.clone()
+    })
+}
+
+/// Lo que sube y se desvanece con el dedo: tarjetas, candado y aviso.
+/// El reloj va aparte (cristal en la fuente, orden de Raúl
+/// 2026-12-28), compuesto en `render_keyguard` tras esta capa.
+fn draw_content(fb: &mut Framebuffer, state: &StatusBarState, cards: &[LockCard], hint: bool, c: &Palette) {
+    let (w, h) = (fb.width as i32, fb.height as i32);
+    let date = spanish_date();
+    if cards.is_empty() {
+        // Fecha bajo el reloj grande, en su sitio de siempre.
+        let fit = (h as f32 / density() / 640.0).min(w as f32 / density() / 320.0).min(1.0);
+        let size = 157.5 * density() * fit;
+        let cap = size * 0.711;
+        let top = h as f32 * 0.3605;
+        let line = 122.0 * density() * fit;
+        centred(fb, (top + line + cap + 45.0 * density() * fit) as i32, &date, sp(16.0), c);
+    } else {
+        // Ancho del reloj pequeño para colocar la fecha a su lado,
+        // sin dibujarlo aquí.
+        let wide = {
+            let _family = FamilyScope::new(STOROPIA);
+            host_clock().0.chars().map(|ch| clock_glyph(ch, 0.0, 0.0, 86.5 * density()).1).sum::<f32>()
+        };
         let shadow = TextShadow { radius: 2.0 * density(), dx: 0.0, dy: 0.0, color: c.shadow };
         let ds = sp(16.0);
         draw_text_shadowed(fb, (0, 0, w, h), dp(26.0) + wide as i32 + dp(16.0), dp(99.0) - line_height(ds) / 2, &date, ds, false, c.text, shadow);
@@ -503,8 +560,8 @@ pub fn draw_lock_bar(fb: &mut Framebuffer, state: &StatusBarState, dark: bool, c
         let n = (bar_h.max(0) as usize * fb.width).min(fb.pixels.len());
         fb.pixels[..n].copy_from_slice(&wall[..n]);
     }
-    // El mismo velo que pone la app (res/values*/colors.xml, scrim).
-    fb.fill_rect(0, 0, w, bar_h, if solid { color } else if dark { 0x8000_0000 } else { 0x8cff_ffff });
+    // Sin velo sobre la barra: el fondo se ve tal cual (Raul v98).
+    if solid { fb.fill_rect(0, 0, w, bar_h, color); }
     let ink = if dark { DARK.text } else { LIGHT.text };
     let size = sp(14.0);
     draw_text(fb, (0, 0, w, bar_h), dp(STATUS_BAR_EDGE_DP), (bar_h - line_height(size)) / 2 + dp(STATUS_BAR_DROP_DP), &host_clock().0, size, true, ink);
@@ -566,11 +623,26 @@ pub fn render_keyguard(width: usize, height: usize, kg: &Keyguard, state: &Statu
             }
         }
     }); }
+    // Reloj con Liquid Glass en la fuente (orden de Raúl
+    // 2026-12-28): cristal dentro de la forma de los glifos, con su
+    // máscara real, subiendo y desvaneciéndose con el dedo como el
+    // resto del contenido. Sin cristal (off/grabación), dígitos
+    // sólidos de siempre, sin fingir el efecto.
+    let up = (lift / 3.0) as usize;
+    let tint = (c.clock & 0x00ff_ffff) | 0xff00_0000;
+    let mask = clock_mask(width, height, !cards.is_empty());
+    if !crate::liquid::composite_lock_clock(&mut fb, &mask, up, shown, tint) {
+        draw_clock_only(&mut fb, !cards.is_empty(), -(lift / 3.0), faded(c.clock));
+    }
     draw_lock_status(&mut fb, state, c.text);
-    // Línea del gesto de inicio.
+    // Tirador del gesto de inicio con Liquid Glass (orden de Raúl
+    // 2026-12-28): la píldora refracta el fondo en vez de ser una
+    // barra sólida. Sin cristal, la píldora sólida de siempre.
     let (pw, ph) = (dp(108.0), dp(4.0));
     let pill = ((w - pw) / 2, h - dp(14.0), pw, ph);
-    round_rect(&mut fb, pill, ph / 2, ph / 2, pill.0 + pw, if dark { 0xffec_ecec } else { 0xff30_323b });
+    if !crate::liquid::composite_lock_handle(&mut fb, pill) {
+        round_rect(&mut fb, pill, ph / 2, ph / 2, pill.0 + pw, if dark { 0xffec_ecec } else { 0xff30_323b });
+    }
     fb
 }
 
@@ -678,7 +750,9 @@ mod tests {
         let _turn = crate::profile_turn();
         set_density(2.0);
         let _text = ModernText::on();
-        let (w, bg) = (360usize, 0xff00_0000u32);
+        // Ancho de sobra: con 360 el final de la hora entraba en el recorte
+        // de los iconos y la prueba fallaba según qué hora fuera.
+        let (w, bg) = (720usize, 0xff00_0000u32);
         let h = status_bar_h() as usize;
         let mut sheet = Vec::new();
         for (battery_percent, charging, fill) in [(75, false, 0xffff_ffff), (40, true, 0xff1e_cb4f), (8, false, 0xffd9_3025)] {

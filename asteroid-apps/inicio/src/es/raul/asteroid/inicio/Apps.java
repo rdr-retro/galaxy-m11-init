@@ -130,7 +130,7 @@ class Apps {
     private void readItems(int rows) {
         items.clear();
         final String saved = mPrefs.getString("iconos", null);
-        if (saved == null) {
+        if (saved == null || saved.trim().length() == 0) {
             defaults(rows);
             return;
         }
@@ -150,6 +150,12 @@ class Apps {
             // Lo desinstalado desaparece del inicio.
             if (item.app != null) items.add(item);
         }
+        // Escritorio guardado casi vacio (variante sin apps del M11):
+        // rellenar con lo instalado para que se vean las apps.
+        if (items.size() <= 1 && all.size() > items.size()) {
+            items.clear();
+            defaults(rows);
+        }
     }
 
     /** Primer arranque: lo de siempre a mano. */
@@ -166,6 +172,17 @@ class Apps {
         for (int i = 0; i < page.length; i++) {
             final App app = findPackage(page[i]);
             if (app != null) put(app, 0, cell++);
+        }
+        // Variante sin las apps del M11 (S3 mini): todo lo instalado
+        // propio se ve en el escritorio desde el primer arranque.
+        if (items.size() <= 1) {
+            int at = 0;
+            for (int i = 0; i < all.size(); i++) {
+                final App app = all.get(i);
+                boolean placed = false;
+                for (int j = 0; j < items.size(); j++) if (items.get(j).app == app) placed = true;
+                if (!placed) put(app, 0, at++);
+            }
         }
         save();
     }

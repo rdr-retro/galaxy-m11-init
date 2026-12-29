@@ -34,6 +34,8 @@ class HomeView extends View {
 
     private final Apps mApps;
     private final HomeLayout mHost;
+    /** Liquid Glass del sistema: el dock lo compone Asteroid. */
+    private final boolean mGlass;
     private final float mDp;
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mBitmap = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -117,6 +119,8 @@ class HomeView extends View {
         super(context);
         mHost = host;
         mDp = getResources().getDisplayMetrics().density;
+        mGlass = context.getPackageManager()
+                .hasSystemFeature("es.raul.asteroid.liquid_glass");
         mApps = new Apps(context);
         loadColors();
     }
@@ -196,6 +200,10 @@ class HomeView extends View {
             filter();
             mPageTo = Math.min(mPageTo, mApps.pages() - 1);
             mPage = Math.min(mPage, mApps.pages() - 1);
+        }
+        if (mGlass) {
+            mHost.placeDockGlass(Math.round(mDockSide), Math.round(mDockY - 12 * mDp),
+                    Math.round(w - 2 * mDockSide), Math.round(mIcon + 24 * mDp));
         }
         removeCallbacks(mWarmUp);
         postDelayed(mWarmUp, 300);
@@ -352,10 +360,17 @@ class HomeView extends View {
     private void drawHome(Canvas canvas) {
         // El escritorio se desvanece y sube un poco al abrir el cajón.
         final int alpha = (int) (255 * Math.max(0, 1 - mSheet * 2.2f));
-        if (alpha == 0) return;
+        if (alpha == 0) {
+            if (mGlass) mHost.setDockGlass("", false);
+            return;
+        }
         final float up = -mSheet * 60 * mDp;
         final int w = getWidth();
-        drawDock(canvas, alpha, up);
+        if (mGlass) {
+            updateDockGlass(up);
+        } else {
+            drawDock(canvas, alpha, up);
+        }
         mText.setShadowLayer(3 * mDp, 0, mDp, shade(0x99000000, alpha));
         mText.setTypeface(mMedium);
         mText.setTextAlign(Paint.Align.LEFT);
@@ -396,6 +411,52 @@ class HomeView extends View {
                 canvas.drawCircle(w / 2f + (p - (pages - 1) / 2f) * 14 * mDp, mDotsY + up, (2.5f + near) * mDp, mPaint);
             }
         }
+    }
+
+    /**
+     * Marca el dock como Liquid Glass del sistema: Asteroid compone el
+     * cristal muestreando el fondo real y los iconos quedan sobre él,
+     * nítidos, mediante discos fg (con huecos hole el disco bajo cada
+     * icono se limpiaba por difusión y se veía una sombra difuminada
+     * debajo de cada app, corrección de Raúl 2026-12-29). Variante
+     * con desenfoque gaussiano ligero blur=3dp (orden de Raúl
+     * 2026-12-29), como el botón con blur aprobado: cristal con
+     * gaussiano encima sin perderlo, iconos fg nítidos por encima.
+     * Al abrir el
+     * cajón el cristal se funde antes de que
+     * la hoja llegue al dock. Sin la feature no se marca nada y el
+     * dock se pinta como siempre (Android normal).
+     */
+    private void updateDockGlass(float up) {
+        final float fade = clamp(1 - mSheet * 6, 0, 1);
+        final float alpha = Math.round(fade * 20) / 20f;
+        if (alpha <= 0) {
+            mHost.setDockGlass("", false);
+            return;
+        }
+        final float left = mDockSide;
+        final float top = mDockY - 12 * mDp;
+        final StringBuilder tag = new StringBuilder(
+                "asteroid:liquid-glass;shape=rounded;radius=28;interactive=1;clean=1;blur=3;alpha=");
+        tag.append(alpha);
+        for (int i = 0; i < mApps.items.size(); i++) {
+            final Apps.Item item = mApps.items.get(i);
+            if (item.page != Apps.DOCK) continue;
+            final float r = mIcon / 2 * (item == mPressedItem ? 0.9f : 1);
+            fg(tag, cellX(item.page, item.cell) - left,
+                    cellY(item.page, item.cell) + up - top, r);
+        }
+        if (mDragApp != null) {
+            fg(tag, mX - left, mY - 12 * mDp - top, mIcon * 1.15f / 2);
+        }
+        mHost.setDockGlass(tag.toString(), true);
+    }
+
+    private void fg(StringBuilder tag, float cx, float cy, float r) {
+        tag.append(";fg=")
+                .append(Math.round(cx / mDp * 2) / 2f).append(',')
+                .append(Math.round(cy / mDp * 2) / 2f).append(',')
+                .append(Math.round(r / mDp * 2) / 2f);
     }
 
     /** Caja del dock: cristal translúcido con borde suave, al estilo iOS/Material 3. */

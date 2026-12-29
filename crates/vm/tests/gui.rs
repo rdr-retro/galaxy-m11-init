@@ -217,12 +217,14 @@ fn classic_white_status_bar_and_shade() {
     // content right under it (status_bar_h = 28dp).
     let bar = asteroid_vm::gui::status_bar_h() as usize;
     assert_eq!(fb.pixels[2 * 320 + 160], fb.pixels[bar * 320 + 160], "barra = color del contenido");
-    // Android 17 shade open: dark Material panel with QS tiles,
+    // Android 17 shade open: clear glass panel with QS tiles,
     // brightness slider and notification cards.
     let fb = render_system(&mut root, 320, 480, "", None, true, &notifs, true);
     let l = asteroid_vm::gui::shade_layout(320, 1);
     let px = |x: i32, y: i32| fb.pixels[(y * 320 + x) as usize];
-    assert_eq!(px(2, l.tiles[0].1 - 4), 0xff0f_1013, "panel oscuro de SystemUI 17");
+    // Cristal sin tinte oscuro (Raúl, 2026-12-29): se ve el fondo.
+    let p = px(2, l.tiles[0].1 - 4);
+    assert!((p >> 8 & 255) > 0x90, "la cortina oscurece el fondo: {p:08x}");
     let (r0, t1) = (l.rows[0], l.tiles[1]);
     assert_ne!(px(r0.0 + r0.2 / 2, r0.1 + 2), 0xff0f_1013, "tarjeta de notificación");
     assert_ne!(px(t1.0 + t1.2 / 2, t1.1 + 2), px(2, t1.1 + 2), "baldosa QS");
@@ -1279,17 +1281,17 @@ fn density_two_scales_status_bar_dialog_and_text() {
 }
 
 #[test]
-fn nav_bar_white_black_buttons_content_above_and_clicks() {
-    // v15/v26 M11: white navigation bar 64dp = 128px at density 2,
-    // black back/home/recents, app content laid out above it.
+fn gesture_line_floats_over_the_app() {
+    // Orden de Raúl (2026-12-29): sin barra; la línea de gestos flota
+    // sobre la app, que ocupa toda la pantalla.
     use asteroid_vm::gui::{
         nav_bar_h, nav_hit, recents_hit, render_system_full, set_density, NavButton,
         RecentItem, RecentsHit, StatusBarState, ViewNode, MATCH_PARENT,
     };
     set_density(2.0);
-    assert_eq!(nav_bar_h(), 96, "AOSP navigation_bar_height 48dp");
-    for x in [120,360,600] { assert_eq!(nav_hit(x,1512,720,1560),Some(NavButton::Home)); }
-    assert_eq!(nav_hit(360,1431,720,1560),None);
+    assert_eq!(nav_bar_h(), 48, "zona de gestos de 24 dp");
+    for x in [120,360,600] { assert_eq!(nav_hit(x,1536,720,1560),Some(NavButton::Home)); }
+    assert_eq!(nav_hit(360,1511,720,1560),None);
 
     let mut root = ViewNode::new("Landroid/widget/LinearLayout;");
     root.layout_width = MATCH_PARENT;
@@ -1299,16 +1301,15 @@ fn nav_bar_white_black_buttons_content_above_and_clicks() {
         &mut root, 720, 1560, "", None, true, &[], false,
         &StatusBarState::default(), true, None,
     );
-    // Content: below status bar (56), above nav bar (1560-96).
+    // Contenido: desde la barra de estado hasta el borde de abajo.
     assert_eq!(root.bounds.1, 60);
-    assert_eq!(root.bounds.1 + root.bounds.3, 1560 - 96, "la barra no tapa la app");
-    // Android 17 bar: content colour behind, light AOSP glyphs on a
-    // dark app (back, home, menu) in each third.
+    assert_eq!(root.bounds.1 + root.bounds.3, 1560, "la app llega hasta abajo");
+    // Alrededor de la línea se ve la app tal cual.
     let px = |x: usize, y: usize| fb.pixels[y * fb.width + x];
-    assert_eq!(px(10, 1550), px(710,1550));
+    for y in [1500, 1536, 1559] { assert_eq!(px(10, y), 0xff10_2030); }
 
-    assert_ne!(px(360,1512),px(10,1550));
-    assert!((px(360,1512)&0x00ff_ffff)>0x00b0_b0b0,"indicador visible");
+    assert_ne!(px(360,1536),px(10,1550));
+    assert!((px(360,1536)&0x00ff_ffff)>0x00b0_b0b0,"indicador visible");
 
     // Recents panel geometry: rows above the bar, dim area closes.
     let items = vec![
@@ -1318,7 +1319,7 @@ fn nav_bar_white_black_buttons_content_above_and_clicks() {
     assert_eq!(recents_hit(180,300,720,1560,2),Some(RecentsHit::Row(0)));
     assert_eq!(recents_hit(540,300,720,1560,2),Some(RecentsHit::Row(1)));
     assert_eq!(recents_hit(360,90,720,1560,2),Some(RecentsHit::Close));
-    assert_eq!(recents_hit(600,1512,720,1560,2),None);
+    assert_eq!(recents_hit(600,1536,720,1560,2),None);
     let mut root2 = ViewNode::new("Landroid/widget/LinearLayout;");
     root2.layout_width = MATCH_PARENT;
     root2.layout_height = MATCH_PARENT;
@@ -1326,17 +1327,17 @@ fn nav_bar_white_black_buttons_content_above_and_clicks() {
         &mut root2, 720, 1560, "", None, true, &[], false,
         &StatusBarState::default(), true, Some(&items),
     );
-    assert_ne!(fb2.pixels[1512 * 720 + 360], fb2.pixels[1550 * 720 + 10], "indicador visible con recientes abierto");
+    assert_ne!(fb2.pixels[1536 * 720 + 360], fb2.pixels[1550 * 720 + 10], "indicador visible con recientes abierto");
 
     let mut vm=asteroid_vm::Vm::empty();
     vm.set_display(720,1560,2.0);
     vm.set_status_bar(true);
     vm.set_nav_bar(true);
-    assert!(vm.nav_touch_down(360,1512));
+    assert!(vm.nav_touch_down(360,1536));
     let what=vm.nav_gesture_up(1512,360,1200,400).unwrap();
     assert!(what.contains("recientes"),"{what}");
     assert!(vm.recents_open());
-    assert!(vm.nav_touch_down(360,1512));
+    assert!(vm.nav_touch_down(360,1536));
     std::thread::sleep(std::time::Duration::from_millis(510));
     assert!(vm.nav_touch_poll().is_some());
     let _=vm.nav_gesture_up(1512,360,1200,510).unwrap();

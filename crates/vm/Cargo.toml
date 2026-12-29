@@ -24,6 +24,8 @@ rusqlite = { version = "0.32", features = ["bundled", "collation"], optional = t
 asteroid-dex = { path = "../dex" }
 asteroid-power = { path = "../power" }
 asteroid-binder = { path = "../binder" }
+# Liquid Glass interno: material de cristal del sistema (compositor).
+asteroid-liquid-glass = { path = "../liquid-glass" }
 # Unicode property tables for java.util.regex \p{...} (only the
 # tables are used: matching is the VM's own engine).
 regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode"] }

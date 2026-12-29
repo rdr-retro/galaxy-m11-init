@@ -24,6 +24,7 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.util.AttributeSet;
 import android.util.Log;
@@ -76,6 +77,8 @@ public class SlidingTab extends ViewGroup {
      */
     private int mOrientation;
 
+    private boolean mLiquidGlass;
+    private boolean mGlassElongatedPill;
     private Slider mLeftSlider;
     private Slider mRightSlider;
     private Slider mCurrentSlider;
@@ -175,7 +178,7 @@ public class SlidingTab extends ViewGroup {
         private final TextView text;
         private final ImageView target;
         private boolean removed;
-        private final int handleWidth;
+        private int handleWidth;
         private final int handleHeight;
         private final int targetSize;
         private int currentState = STATE_NORMAL;
@@ -229,11 +232,33 @@ public class SlidingTab extends ViewGroup {
         }
 
         void setTabBackgroundResource(int tabId) {
-            tab.setBackgroundResource(tabId);
+            // Con Liquid Glass el fondo lo pone el sistema: la
+            // pestaña va transparente y el cristal refracta el
+            // fondo de pantalla, no un color sólido.
+            if (glass) {
+                // setBackground(null), no transparente: en Asteroid
+                // el color transparente no retira la placa sólida
+                // anterior y el cristal la muestreaba (interior
+                // plano de otro color, corrección de Raúl).
+                tab.setBackground(null);
+            } else {
+                tab.setBackgroundResource(tabId);
+            }
         }
 
+        boolean glass;
+        boolean glassElongatedPill;
+
         void setBarBackgroundResource(int barId) {
-            text.setBackgroundResource(barId);
+            // Con cristal, sin barra blanca tras el tirador: la lente
+            // la muestreaba y salian picos oscuros de las letras al
+            // deslizar (fotos de Raul en el M11, v98). El texto va
+            // sobre el fondo de pantalla, blanco con sombra.
+            if (glass) {
+                text.setBackground(null);
+            } else {
+                text.setBackgroundResource(barId);
+            }
         }
 
         void setHintText(int resId) {
@@ -274,16 +299,48 @@ public class SlidingTab extends ViewGroup {
         }
 
         void setState(int state) {
-            text.setPressed(state == STATE_PRESSED);
-            tab.setPressed(state == STATE_PRESSED);
+            // Pildora alargada de bloqueo: sin estado pressed en
+            // tab ni texto. En Asteroid el velo de pulsado se
+            // pinta sobre los bounds sin fondo y salian las
+            // «skins» grises al deslizar (rectangulo de la barra
+            // de texto entrando en pantalla y pildora grisacea
+            // bajo el cristal, correccion de Raul 2026-12-28).
+            // El cristal ya muestra el agarre; el resto
+            // conserva su pressed de siempre. La llamada usa
+            // la misma pildora alargada (orden de Raul
+            // 2026-12-29), asi que tampoco lleva skins.
+            final boolean pressed = state == STATE_PRESSED && !glassElongatedPill;
+            text.setPressed(pressed);
+            tab.setPressed(pressed);
             text.setActivated(state == STATE_ACTIVE);
             tab.setActivated(state == STATE_ACTIVE);
             text.setTextAppearance(state == STATE_ACTIVE ? R.style.TextAppearance_SlidingTabActive
                     : R.style.TextAppearance_SlidingTabNormal);
+            if (glass) {
+                // Sobre el fondo de pantalla, sin barra blanca.
+                // Pildora alargada: sin sombra tampoco al
+                // agarrar (orden de Raul 2026-12-28).
+                text.setTextColor(0xFFFFFFFF);
+                if (glassElongatedPill) {
+                    text.setShadowLayer(0, 0, 0, 0);
+                } else {
+                    text.setShadowLayer(6, 0, 2, 0x99000000);
+                }
+            }
             currentState = state;
         }
 
         void showTarget() {
+            // Con la pildora alargada de cristal sobra la punta:
+            // el ovalo blanco con la flecha del target clasico
+            // (correccion de Raul 2026-12-28: «Y la punta»). Queda
+            // la pildora, icono y texto; el gesto y el umbral no
+            // cambian. La llamada, con el mismo estilo desde
+            // 2026-12-29, tampoco muestra la punta.
+            if (glassElongatedPill) {
+                target.setVisibility(View.INVISIBLE);
+                return;
+            }
             AlphaAnimation alphaAnim = new AlphaAnimation(0.0f, 1.0f);
             alphaAnim.setDuration(ANIM_TARGET_TIME);
             target.startAnimation(alphaAnim);
@@ -295,6 +352,14 @@ public class SlidingTab extends ViewGroup {
             if (removed) return;
             text.setVisibility(View.VISIBLE);
             text.setTextAppearance(R.style.TextAppearance_SlidingTabNormal);
+            if (glass) {
+                text.setTextColor(0xFFFFFFFF);
+                if (glassElongatedPill) {
+                    text.setShadowLayer(0, 0, 0, 0);
+                } else {
+                    text.setShadowLayer(6, 0, 2, 0x99000000);
+                }
+            }
             tab.setVisibility(View.VISIBLE);
             target.setVisibility(View.INVISIBLE);
             final boolean horiz = alignment == ALIGN_LEFT || alignment == ALIGN_RIGHT;
@@ -356,18 +421,43 @@ public class SlidingTab extends ViewGroup {
                 final int targetBottom = targetTop + targetHeight;
                 final int top = (parentHeight - handleHeight) / 2;
                 final int bottom = (parentHeight + handleHeight) / 2;
+                // Pildoras de bloqueo mas alejadas en reposo
+                // (correcciones de Raul 2026-12-28: «estan
+                // demasiado cerca en modo estatico alejalos mas»
+                // y despues «Mas separados»): quedan 104dp
+                // visibles por lado con el icono dentro, y el
+                // hueco central es 152dp en pantalla de 360dp.
+                // Alargadas hasta el texto (orden de Raul
+                // 2026-12-29: «la pildora es muy corta por
+                // detras hay un texto que pone desbloquear
+                // alargarlo los dos hasta el texto»): la
+                // pildora crece 190dp hacia atras, fuera de
+                // pantalla en reposo (sale 246dp por su borde),
+                // y el texto se ancla a 16dp fuera (oculto en
+                // reposo, entra entero antes del umbral), asi
+                // que al deslizar queda dentro del cristal, no
+                // detras fuera.
+                // La punta visible y el hueco no cambian.
+                final float density = tab.getResources()
+                        .getDisplayMetrics().density;
+                final int restOut = glassElongatedPill
+                        ? (int) (246 * density) : 0;
+                final int textOut = glassElongatedPill
+                        ? (int) (16 * density) : 0;
                 if (alignment == ALIGN_LEFT) {
-                    tab.layout(0, top, handleWidth, bottom);
-                    text.layout(0 - parentWidth, top, 0, bottom);
+                    tab.layout(-restOut, top, handleWidth - restOut, bottom);
+                    text.layout(-textOut - parentWidth, top, -textOut, bottom);
                     text.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
                     target.layout(leftTarget, targetTop, leftTarget + targetWidth, targetBottom);
-                    alignment_value = l;
+                    alignment_value = l - restOut;
                 } else {
-                    tab.layout(parentWidth - handleWidth, top, parentWidth, bottom);
-                    text.layout(parentWidth, top, parentWidth + parentWidth, bottom);
+                    tab.layout(parentWidth - handleWidth + restOut, top,
+                            parentWidth + restOut, bottom);
+                    text.layout(parentWidth + textOut, top,
+                            parentWidth + textOut + parentWidth, bottom);
                     target.layout(rightTarget, targetTop, rightTarget + targetWidth, targetBottom);
                     text.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-                    alignment_value = r;
+                    alignment_value = r + restOut;
                 }
             } else {
                 // vertical
@@ -492,7 +582,12 @@ public class SlidingTab extends ViewGroup {
         final int width;
         final int height;
         if (isHorizontal()) {
-            width = Math.max(widthSpecSize, leftTabWidth + rightTabWidth);
+            // Pildora alargada hasta el texto (350dp cada una):
+            // la suma supera la pantalla y la vista no debe
+            // medir mas que su padre; las pildoras salen por
+            // los bordes en reposo, como ya hacian.
+            width = mGlassElongatedPill ? widthSpecSize
+                    : Math.max(widthSpecSize, leftTabWidth + rightTabWidth);
             height = Math.max(leftTabHeight, rightTabHeight);
         } else {
             width = Math.max(leftTabWidth, rightTabHeight);
@@ -739,7 +834,16 @@ public class SlidingTab extends ViewGroup {
         final View handle = mCurrentSlider.tab;
         final View content = mCurrentSlider.text;
         if (isHorizontal()) {
-            int deltaX = (int) x - handle.getLeft() - (handle.getWidth() / 2);
+            // Pildora alargada hasta el texto: el ancla del
+            // arrastre es el icono (a 46dp de la punta), no el
+            // centro de la pildora; con el centro, al agarrar
+            // la punta la pildora saltaria media longitud.
+            final int anchor = mGlassElongatedPill
+                    ? (int) ((mCurrentSlider == mLeftSlider
+                            ? handle.getWidth() - 46 * mDensity
+                            : 46 * mDensity))
+                    : handle.getWidth() / 2;
+            int deltaX = (int) x - handle.getLeft() - anchor;
             handle.offsetLeftAndRight(deltaX);
             content.offsetLeftAndRight(deltaX);
         } else {
@@ -748,6 +852,192 @@ public class SlidingTab extends ViewGroup {
             content.offsetTopAndBottom(deltaY);
         }
         invalidate(); // TODO: be more conservative about what we're invalidating
+    }
+
+    /**
+     * Tiradores con Liquid Glass del sistema (orden de Raúl
+     * 2026-12-28): cada pestaña se marca y Asteroid compone el
+     * cristal; la geometría se extiende fuera de pantalla para que
+     * el lado pegado al borde sea recto, como la forma de siempre.
+     * Sin la feature no se marca nada y van sólidos (Android
+     * normal). Lo piden la pantalla de bloqueo y la de llamada
+     * (orden de Raúl 2026-12-28).
+     */
+    public void setLiquidGlass(boolean on) {
+        setLiquidGlass(on, false);
+    }
+
+    /**
+     * Como setLiquidGlass, pero solo alargando la pildora del
+     * tirador de bloqueo (correccion de Raul 2026-12-28: «dejalo
+     * como antes solo alargando la pildora»; la franja completa
+     * de lado a lado y la lente grande estaban rotas). La
+     * pildora de antes (104x80dp, clean estilo dock) paso a
+     * 160x80dp y despues, hasta el texto de detras (orden de
+     * Raul 2026-12-29), a 350x80dp creciendo hacia atras:
+     * misma altura y estilo, punta visible en reposo igual
+     * (104dp, hueco central 152dp) y deslizando sin
+     * encogerse, con «Desbloquear» / «Desactivar sonido»
+     * dentro del cristal. La llamada usa el mismo estilo
+     * desde 2026-12-29 (orden de Raul: «vas a poner el mismo
+     * estilo de tiradores a la pantalla de llamada»).
+     */
+    public void setLiquidGlass(boolean on, boolean elongatedPill) {
+        mGlassElongatedPill = elongatedPill;
+        mLiquidGlass = on && getContext().getPackageManager()
+                .hasSystemFeature("es.raul.asteroid.liquid_glass");
+        if (!mLiquidGlass) return;
+        mLeftSlider.glass = true;
+        mRightSlider.glass = true;
+        mLeftSlider.glassElongatedPill = elongatedPill;
+        mRightSlider.glassElongatedPill = elongatedPill;
+        if (elongatedPill) {
+            // Solo alargar la pildora: 104 -> 160 -> 350dp de
+            // ancho (190dp mas hacia atras, hasta cubrir el
+            // texto mas largo, «Desactivar sonido» 176dp medidos),
+            // misma altura (80dp).
+            final int pillWidth = (int) (350 * mDensity);
+            mLeftSlider.handleWidth = pillWidth;
+            mRightSlider.handleWidth = pillWidth;
+            // Icono en la punta, un poco mas atras (correcciones
+            // de Raul 2026-12-28: «ajusta los iconos justo en la
+            // punta» y despues «los iconos un poco mas atras»).
+            // Con 68dp de padding hacia la punta, el centro del
+            // icono queda a 46dp del extremo interior (antes
+            // 40dp, el centro de la semicircunferencia): 6dp mas
+            // atras, simetrico y moviendose con la pildora. El
+            // icono va por encima del Liquid Glass: la marca
+            // lleva fg (updateGlassTags) y el sistema lo
+            // redibuja tras componer el cristal, sin refraccion,
+            // lupa, RGB ni tinte.
+            // Padding hacia la punta: el contenido visible
+            // sigue siendo 92dp junto a la punta (centro del
+            // icono a 46dp), el resto es pildora hacia atras.
+            final int tipPad = (int) ((350 - 92) * mDensity);
+            mLeftSlider.tab.setPadding(tipPad, 0, 0, 0);
+            mRightSlider.tab.setPadding(0, 0, tipPad, 0);
+            mLeftSlider.hideTarget();
+            mRightSlider.hideTarget();
+            requestLayout();
+        }
+        mLeftSlider.tab.setBackground(null);
+        mRightSlider.tab.setBackground(null);
+        // Cristal limpio como el dock aprobado (corrección de Raúl
+        // 2026-12-28: «Se ve horrible»): sin tinte oscuro/azul, que
+        // dejaba el interior gris plano, y clean=1, sin banda gruesa
+        // ni filo despegado, y centro uniforme sin zona de otro
+        // color: mismo cristal en centro y borde, como el dock.
+        for (Slider slider : new Slider[] {mLeftSlider, mRightSlider}) {
+            slider.text.setBackground(null);
+            slider.text.setTextColor(0xFFFFFFFF);
+            // Sin sombra ni gaussiano en la pildora de bloqueo
+            // (orden de Raul 2026-12-28: «que no tenga sombra con
+            // gusiano nada»): ni sombra del texto; la llamada,
+            // con el mismo estilo, tampoco la lleva.
+            if (mGlassElongatedPill) {
+                slider.text.setShadowLayer(0, 0, 0, 0);
+                // Texto por encima del cristal con gaussiano:
+                // el sistema lo retira de la primera pasada y
+                // lo redibuja tras componer, nitido.
+                slider.text.setTag("asteroid:liquid-glass-fg");
+            } else {
+                slider.text.setShadowLayer(3 * mDensity, 0, mDensity, 0x99000000);
+            }
+        }
+        updateGlassTags();
+    }
+
+    /**
+     * Geometria del cristal segun lo pegado que este el tirador al
+     * borde: pegado, lado recto (extension fuera de pantalla);
+     * despegado al deslizar, forma completa redondeada por los dos
+     * lados. Con la extension fija de 40dp el cristal se estiraba
+     * sobre la barra y no adoptaba la forma completa (fotos de
+     * Raul en el M11, v98).
+     */
+    private void updateGlassTags() {
+        if (!mLiquidGlass) return;
+        setTag(null);
+        // Sin solaparse (corrección de Raúl 2026-12-28): hide()
+        // solo anima la otra pestaña y el compositor de cristal
+        // marca por bounds, ignorando la animación, así que las
+        // dos píldoras alargadas se solapaban con doble borde al
+        // deslizar. La otra píldora se funde según la distancia
+        // entre ambas y llega a alpha 0 antes de tocarse: nunca
+        // hay cristal sobre cristal. Solo píldora alargada de
+        // bloqueo y llamada, mismo estilo.
+        float leftAlpha = 1.0f;
+        float rightAlpha = 1.0f;
+        if (mGlassElongatedPill && (mTracking || mAnimating)
+                && mCurrentSlider != null) {
+            final float gapDp = (mRightSlider.tab.getLeft()
+                    - mLeftSlider.tab.getRight()) / mDensity;
+            final float fade = Math.max(0.0f, Math.min(1.0f, gapDp / 56.0f));
+            if (mCurrentSlider == mLeftSlider) {
+                rightAlpha = fade;
+            } else {
+                leftAlpha = fade;
+            }
+        }
+        mLeftSlider.tab.setAlpha(leftAlpha);
+        mRightSlider.tab.setAlpha(rightAlpha);
+        // Pildora alargada hasta el texto: la geometria del
+        // cristal no sale mas de 96dp por el borde (la de
+        // reposo aprobada con la pildora de 160dp). Con los
+        // 350dp enteros fuera de pantalla, el centro de la
+        // lente quedaba fuera y el muestreo del fondo se
+        // pegaba a la columna del borde: franjas oscuras en
+        // reposo. Al deslizar, la geometria crece con la
+        // pildora y cubre el texto dentro del cristal.
+        final float viewWidthDp = getWidth() / mDensity;
+        final float leftTabLeftDp = mLeftSlider.tab.getLeft() / mDensity;
+        final float leftTabRightDp = mLeftSlider.tab.getRight() / mDensity;
+        final float leftTabWidthDp = mLeftSlider.tab.getWidth() / mDensity;
+        final float rightTabLeftDp = mRightSlider.tab.getLeft() / mDensity;
+        final float rightTabRightDp = mRightSlider.tab.getRight() / mDensity;
+        final float rightTabWidthDp = mRightSlider.tab.getWidth() / mDensity;
+        final float leftGeomLeftDp = Math.max(leftTabLeftDp - 40, -96);
+        final float leftOx = mGlassElongatedPill
+                ? leftGeomLeftDp - leftTabLeftDp
+                : -Math.max(0, Math.min(40, 40 - leftTabLeftDp));
+        final float leftOw = mGlassElongatedPill
+                ? (leftTabRightDp - leftGeomLeftDp) - leftTabWidthDp
+                : Math.max(0, Math.min(40, 40 - leftTabLeftDp));
+        final float rightGeomRightDp = Math.min(rightTabRightDp + 40,
+                viewWidthDp + 96);
+        final float rightDist = getWidth() > 0
+                ? viewWidthDp - rightTabRightDp : 0;
+        final float rightOw = mGlassElongatedPill
+                ? (rightGeomRightDp - rightTabLeftDp) - rightTabWidthDp
+                : Math.max(0, Math.min(40, 40 - rightDist));
+        // Icono por encima del cristal (correccion de Raul
+        // 2026-12-28: «deben de estar por encima de liquid glass
+        // para que no les afecte»): solo pildora alargada de
+        // bloqueo, fg con el disco del icono (centro a 46dp de
+        // la punta: 304dp en la izquierda de 350dp, 46dp en la
+        // derecha; radio 22dp) y el sistema lo redibuja despues
+        // de componer el cristal, nitido y sin disco. La
+        // llamada lo lleva igual, mismo estilo.
+        // Variante con desenfoque gaussiano ligero blur=3dp en
+        // los tiradores de bloqueo (orden de Raul 2026-12-29),
+        // como el boton con blur aprobado. Solo pildora
+        // alargada, bloqueo y llamada. Icono fg y texto
+        // (marca liquid-glass-fg) van por encima, nitidos y
+        // sin sombra, sin que el gaussiano les afecte.
+        final String leftFg = mGlassElongatedPill ? ";fg=304,40,22;noshade=1;blur=3" : "";
+        final String rightFg = mGlassElongatedPill ? ";fg=46,40,22;noshade=1;blur=3" : "";
+        mLeftSlider.tab.setTag("asteroid:liquid-glass;shape=rounded;radius=40"
+                + ";interactive=1;clean=1;alpha=" + leftAlpha
+                + ";ox=" + leftOx + ";ow=" + leftOw + leftFg);
+        mRightSlider.tab.setTag("asteroid:liquid-glass;shape=rounded;radius=40"
+                + ";interactive=1;clean=1;alpha=" + rightAlpha
+                + ";ow=" + rightOw + rightFg);
+    }
+
+    @Override
+    protected void dispatchDraw(android.graphics.Canvas canvas) {
+        updateGlassTags();
+        super.dispatchDraw(canvas);
     }
 
     /**

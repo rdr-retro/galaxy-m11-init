@@ -94,3 +94,51 @@ fn drawer_theme_keyboard_and_home_key() {
     vm.click_at(100, 320).unwrap();
     assert!(vm.framework_log_tail(50).iter().any(|l| l.contains("prueba.nueva se abrirá")), "{:?}", vm.framework_log_tail(20));
 }
+
+#[test]
+fn dock_glass_survives_gpu_recording_mode() {
+    // M11 v97 (Raúl, 2026-12-28): el dock desaparecía porque en
+    // grabación GPU el cristal se saltaba y el launcher no pinta
+    // la caja. Con cristal visible, fotograma CPU con píxeles.
+    let apk = Apk::open(include_bytes!("../assets/inicio.apk")).expect("apk del launcher");
+    let resources = ApkResources::from_apk(&apk);
+    let mut vm = Vm::new(apk.dex);
+    vm.set_display(W as i32, H as i32, 2.0);
+    vm.switch_api_profile(asteroid_vm::ApiProfile::Android17);
+    vm.set_status_bar(true);
+    vm.set_nav_bar(true);
+    vm.set_lock_dark(false);
+    vm.set_package_name(HOME_PACKAGE);
+    vm.set_resource_provider(Box::new(resources));
+    vm.register_package_runtime_services(HOME_PACKAGE, Vec::new(), "Landroid/app/Application;", Vec::new(), Vec::new(), None);
+    for (package, sdk) in [(HOME_PACKAGE, 37), ("prueba.vieja", 5), ("prueba.nueva", 37)] {
+        vm.install_package(InstalledPackage {
+            package: package.into(), label: package.into(), icon: None,
+            launcher_activity: Some(format!("{package}.Main")), home_activity: None,
+            widget_providers: Vec::new(), min_sdk: Some(sdk), target_sdk: Some(sdk),
+        });
+    }
+    let class = "Les/raul/asteroid/inicio/HomeActivity;";
+    let act = vm.alloc_object(class).unwrap();
+    vm.call_instance(act, "<init>", "()V", &[act]).unwrap();
+    vm.push_root_activity(act, HOME_PACKAGE, class);
+    for step in ["onCreate", "onStart", "onResume"] {
+        if let Err(e) = vm.perform_activity_lifecycle(act, step, 0) {
+            panic!("{step}: {}", vm.describe_error(&e));
+        }
+    }
+    run_for(&mut vm, 500);
+    asteroid_vm::record::set_recording(true);
+    let shot = vm.render_gui(W, H).unwrap();
+    asteroid_vm::record::set_recording(false);
+    assert!(shot.scene().is_none(), "con cristal no hay escena de órdenes");
+    assert_eq!(shot.pixels.len(), W * H);
+    assert!(vm.framework_log_tail(400).iter().any(|l| l.contains("Liquid Glass:")),
+        "{:#?}", vm.framework_log_tail(12));
+    // Cortina bajando en grabación: también CPU, no panel opaco.
+    asteroid_vm::record::set_recording(true);
+    vm.set_shade_open(true);
+    let shade = vm.render_gui(W, H).unwrap();
+    asteroid_vm::record::set_recording(false);
+    assert!(shade.scene().is_none() && shade.pixels.len() == W * H);
+}

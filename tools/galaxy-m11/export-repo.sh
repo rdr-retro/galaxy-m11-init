@@ -6,7 +6,7 @@ set -euo pipefail
 [ $# -eq 1 ] && [ -d "$1/.git" ] || { sed -n 2,4p "$0"; exit 2; }
 out=$(realpath "$1"); cd "$(dirname "$0")/../.."
 [ -z "$(git -C "$out" status --porcelain)" ] || { echo "$out tiene cambios sin guardar" >&2; exit 1; }
-crates=(apk arm binder bridge dex galaxy-m11-init ota power vm)
+crates=(apk arm binder bridge dex galaxy-m11-init liquid-glass ota power vm)
 paths=(.cargo .gitignore LICENSE NOTICE Cargo.toml vendor asteroid-apps asteroid-framework tools/galaxy-m11
     project-documentation docs/asteroid-bridge.md)
 for c in "${crates[@]}"; do paths+=("crates/$c"); done

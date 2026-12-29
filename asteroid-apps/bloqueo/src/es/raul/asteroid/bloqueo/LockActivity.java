@@ -22,7 +22,13 @@ public class LockActivity extends Activity implements KeyguardScreenCallback {
         setShowWhenLocked(true);
         mMonitor = new KeyguardUpdateMonitor(this);
         mLockScreen = new LockScreen(this, getResources().getConfiguration(), mMonitor, this);
-        mLockScreen.setBackgroundColor(getColor(R.color.scrim));
+        // Sin velo blanquecino con Liquid Glass: el fondo de
+        // pantalla se ve perfectisimo y el cristal va encima
+        // (fotos de Raul en el M11, v98). Sin la feature, el velo
+        // de siempre para legibilidad en Android normal.
+        if (!getPackageManager().hasSystemFeature("es.raul.asteroid.liquid_glass")) {
+            mLockScreen.setBackgroundColor(getColor(R.color.scrim));
+        }
         mLockScreen.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {

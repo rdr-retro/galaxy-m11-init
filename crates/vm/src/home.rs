@@ -5,13 +5,17 @@ use crate::{gui, Vm};
 
 pub const HOME_PACKAGE: &str = "es.raul.asteroid.inicio";
 
+/// Toby nav, el navegador por defecto del sistema: los intent VIEW
+/// http/https se resuelven a él antes que a cualquier otra app.
+pub const BROWSER_PACKAGE: &str = "es.raul.asteroid.navegador";
+
 /// Apps propias que siguen el tema del equipo y hablan español.
 pub fn follows_system_theme(package: &str) -> bool {
     package.starts_with("es.raul.asteroid.")
 }
 
 impl Vm {
-    fn home_on_top(&self) -> bool {
+    pub(crate) fn home_on_top(&self) -> bool {
         self.activity_stack.last().is_some_and(|r| r.package == HOME_PACKAGE)
     }
 
@@ -24,7 +28,7 @@ impl Vm {
         }
         gui::set_density(self.density);
         let height = if self.services.last_render_height > 0 { self.services.last_render_height } else { self.display_height };
-        let nav = if self.nav_bar { gui::nav_bar_h() } else { 0 };
+        let nav = self.nav_inset();
         let keys = if self.keyboard_open() { gui::keyboard_h() } else { 0 };
         if (self.status_bar && y < gui::status_bar_h()) || y >= height - nav - keys { return false; }
         // El campo de búsqueda es una vista del sistema: clic normal.

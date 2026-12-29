@@ -27,10 +27,22 @@ public class MorphView extends View {
     private float[] mPoints = new float[0];
     private final Drawable mIcon;
     private long mStart, mStopped;
+    /**
+     * Liquid Glass en la forma que morfea (orden de Raúl
+     * 2026-12-28): en Asteroid la figura se pinta con alfa bajo y
+     * el sistema compone el cristal dentro de su forma real de
+     * este frame, con el color de la figura como tinte; el cristal
+     * acompaña el cambio de forma sin saltos. Sin la feature
+     * (Android normal), figura sólida de siempre.
+     */
+    private final boolean mGlass;
+    private int mTint;
 
     public MorphView(Context context, AttributeSet attrs) {
         super(context, attrs);
         mIcon = context.getDrawable(R.drawable.ic_jog_dial_answer);
+        mGlass = context.getPackageManager()
+                .hasSystemFeature("es.raul.asteroid.liquid_glass");
     }
 
     /** spring(dampingRatio = 0.6, stiffness = 200) de 0 a 1, a los `t` segundos. */
@@ -86,7 +98,21 @@ public class MorphView extends View {
         mPath.moveTo(p[0], p[1]);
         for (int i = 2; i < n; i += 6) mPath.cubicTo(p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5]);
         mPath.close();
-        mPaint.setColor(blend(COLORS[step % COLORS.length], COLORS[(step + 1) % COLORS.length], k));
+        final int color = blend(COLORS[step % COLORS.length], COLORS[(step + 1) % COLORS.length], k);
+        if (mGlass) {
+            // Alfa 24: el fondo se ve tras el cristal y el sistema
+            // escala ese alfa a la cobertura de la forma. El tinte
+            // es el color de la figura en este frame.
+            mPaint.setColor(color & 0x00ffffff | 24 << 24);
+            final int tint = color & 0x00ffffff | 0xb3 << 24;
+            if (tint != mTint) {
+                mTint = tint;
+                setTag("asteroid:liquid-glass-mask;canvas=24;tint=0x"
+                        + Integer.toHexString(tint));
+            }
+        } else {
+            mPaint.setColor(color);
+        }
         canvas.save();
         canvas.rotate((k + step + 1) * 90 % 360 + elapsed % TURN * 360f / TURN, w / 2, h / 2);
         canvas.drawPath(mPath, mPaint);

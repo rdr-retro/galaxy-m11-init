@@ -6,6 +6,10 @@
 
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="37" />
 
+    <!-- Liquid Glass vive dentro de Asteroid; en Android normal no
+         existe y el bloqueo se pinta sólido como siempre. -->
+    <uses-feature android:name="es.raul.asteroid.liquid_glass" android:required="false" />
+
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />

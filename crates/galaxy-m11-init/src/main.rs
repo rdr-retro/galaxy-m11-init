@@ -61,10 +61,15 @@ mod super_camera;
 /// Densidad para un ancho de panel: lógico ~360dp de ancho
 /// (720px -> 2.0 exacto en el M11), acotada 1.0..=3.0.
 /// Número de esta versión: el de la ROM y el de la actualización.
-macro_rules! version { () => { "96" } }
+macro_rules! version { () => { "102" } }
 pub(crate) use version;
 
 fn density_for_width(width: usize) -> f32 {
+    // Galaxy S3 mini (golden): 480x800 hdpi = 1.5 exacto
+    // (320x533dp logicos, su densidad de fabrica).
+    if width <= 480 {
+        return 1.5;
+    }
     (width as f32 / 360.0).clamp(1.0, 3.0)
 }
 /// Batería real del M11 (v24) desde /sys/class/power_supply:
@@ -845,6 +850,8 @@ fn basic_mounts() {
         Path::new("/dev/graphics/fb0").exists(),
         Path::new("/dev/fb0").exists()
     ));
+    let _ = std::fs::create_dir_all("/dev/graphics");
+    let _ = std::fs::create_dir_all("/dev/input");
     mknod("/dev/graphics/fb0", libc::S_IFCHR | 0o660, fb_maj, fb_min);
     mknod("/dev/fb0", libc::S_IFCHR | 0o660, fb_maj, fb_min);
     for i in 0..16 {
@@ -873,6 +880,31 @@ fn basic_mounts() {
     mknod("/dev/console", libc::S_IFCHR | 0o620, 5, 1);
     mknod("/dev/kmsg", libc::S_IFCHR | 0o620, 1, 11);
     mknod("/dev/watchdog", libc::S_IFCHR | 0o620, 10, 130);
+    // v2.3 S3 mini ERROR 134 (SIGABRT): kernel 3.0 golden no
+    // tiene getrandom; musl/Rust cae a /dev/urandom (canario,
+    // HashMap) y sin nodo aborta. devtmpfs montado encima
+    // puede tapar los nodos del supervisor/ramdisk: recrear
+    // el /dev basico entero tras el mount, con directorios.
+    for d in ["/dev/graphics", "/dev/input", "/dev/pts", "/dev/block"] {
+        let _ = std::fs::create_dir_all(d);
+    }
+    for (path, maj, min) in [
+        ("/dev/null", 1, 3),
+        ("/dev/zero", 1, 5),
+        ("/dev/full", 1, 7),
+        ("/dev/random", 1, 8),
+        ("/dev/urandom", 1, 9),
+        ("/dev/tty", 5, 0),
+        ("/dev/ptmx", 5, 2),
+    ] {
+        mknod(path, libc::S_IFCHR | 0o666, maj, min);
+    }
+    log(&format!(
+        "dev basico: urandom={} null={} ptmx={}",
+        Path::new("/dev/urandom").exists(),
+        Path::new("/dev/null").exists(),
+        Path::new("/dev/ptmx").exists()
+    ));
     log("montajes básicos hechos (proc/sys/dev), sin esperar almacenamiento");
 }
 
@@ -1012,6 +1044,13 @@ fn discover_storage() -> Option<String> {
         }
     }
     userdata_devs.dedup();
+    // Galaxy S3 mini (golden, kernel 3.0): sysfs puede no traer
+    // PARTNAME. Tabla golden: boot p20, system p22, cache p23
+    // (826 MB), data p25. Solo como reserva si no se encontro
+    // cache por nombre; el supervisor nostdlib ya la monta.
+    if cache_devs.is_empty() && Path::new("/sys/class/block/mmcblk0p23").exists() {
+        cache_devs.push(ensure_block_node("mmcblk0p23"));
+    }
     sd_devs.sort();
     sd_devs.dedup();
     log(&format!(
@@ -1710,11 +1749,17 @@ fn dirty_rows(prev: &[u32], cur: &[u32], w: usize, rows: std::ops::Range<usize>)
 
 // ---- Táctil evdev ----
 
+// struct input_event del kernel: timeval + type/code/value.
+// En arm64 (M11) timeval son 16 bytes -> evento de 24. En
+// armv7 (S3 mini golden, kernel 3.0) timeval son 8 bytes ->
+// evento de 16. Usar i64 en golden desalineaba TODO evento:
+// tacto, teclas y power se parseaban como basura (v2.4 foto:
+// interfaz pintada pero sin respuesta alguna).
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 struct InputEvent {
-    sec: i64,
-    usec: i64,
+    sec: isize,
+    usec: isize,
     type_: u16,
     code: u16,
     value: i32,
@@ -1969,7 +2014,7 @@ impl Touch {
                 out.push(TouchEvent::Move(self.sx(s.x, fb_w), self.sy(s.y, fb_h)));
             }
         }
-        if !self.has_mt && self.single_pending != 0 {
+        if self.primary.is_none() && self.single_pending != 0 {
             let (x, y) = (self.sx(self.single_x, fb_w), self.sy(self.single_y, fb_h));
             out.push(if self.single_pending == 1 {
                 TouchEvent::Down(x, y)
@@ -1977,7 +2022,7 @@ impl Touch {
                 TouchEvent::Up(x, y)
             });
             self.single_pending = 0;
-        } else if !self.has_mt && self.single_down {
+        } else if self.primary.is_none() && self.single_down {
             out.push(TouchEvent::Move(
                 self.sx(self.single_x, fb_w),
                 self.sy(self.single_y, fb_h),
@@ -2012,8 +2057,8 @@ impl Touch {
                                 self.cur_slot = ev.value as usize;
                             }
                         }
-                        (EV_ABS, ABS_MT_POSITION_X) => self.slots[self.cur_slot].x = ev.value,
-                        (EV_ABS, ABS_MT_POSITION_Y) => self.slots[self.cur_slot].y = ev.value,
+                        (EV_ABS, ABS_MT_POSITION_X) => { self.slots[self.cur_slot].x = ev.value; self.single_x = ev.value; }
+                        (EV_ABS, ABS_MT_POSITION_Y) => { self.slots[self.cur_slot].y = ev.value; self.single_y = ev.value; }
                         (EV_ABS, ABS_MT_TRACKING_ID) => {
                             let slot = &mut self.slots[self.cur_slot];
                             if ev.value >= 0 && slot.tracking_id < 0 {
@@ -2026,7 +2071,7 @@ impl Touch {
                         }
                         (EV_ABS, ABS_X) => self.single_x = ev.value,
                         (EV_ABS, ABS_Y) => self.single_y = ev.value,
-                        (EV_KEY, BTN_TOUCH) if !self.has_mt => {
+                        (EV_KEY, BTN_TOUCH) => {
                             if ev.value == 1 && !self.single_down {
                                 self.single_down = true;
                                 self.single_pending = 1;
@@ -2041,6 +2086,9 @@ impl Touch {
                         (EV_KEY, KEY_POWER) if ev.value == 1 => out.push(TouchEvent::PowerDown),
                         (EV_KEY, KEY_POWER) if ev.value == 0 => out.push(TouchEvent::PowerUp),
                         (EV_SYN, SYN_REPORT) => self.flush(fb_w, fb_h, &mut out),
+                        (EV_KEY, code) if ev.value == 1 => {
+                            log(&format!("tecla evdev sin mapear code={code}"));
+                        }
                         _ => {}
                     }
                 }
@@ -2055,6 +2103,63 @@ impl Touch {
     }
 }
 
+
+/// Fecha/hora (v2.5 S3 mini): golden arranca con RTC en 2012
+/// si la pila interna no guarda hora. Se restaura el mayor de:
+/// RTC /dev/rtc0 y la ultima hora guardada en cache/SD (se
+/// guarda cada minuto en el bucle). Nunca hacia atras.
+fn restaurar_hora() {
+    fn epoch_guardado() -> i64 {
+        ["/cache/android2rust/time-epoch", "/external_sd/asteroid-time-epoch"]
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .filter_map(|t| t.trim().parse::<i64>().ok())
+            .max()
+            .unwrap_or(0)
+    }
+    fn epoch_rtc() -> i64 {
+        #[repr(C)]
+        #[derive(Default)]
+        struct RtcTime { tm_sec: i32, tm_min: i32, tm_hour: i32, tm_mday: i32,
+            tm_mon: i32, tm_year: i32, tm_wday: i32, tm_yday: i32, tm_isdst: i32 }
+        let Ok(f) = std::fs::File::open("/dev/rtc0") else { return 0 };
+        let mut t = RtcTime::default();
+        // RTC_RD_TIME = _IOR('p', 0x09, struct rtc_time)
+        let req = (0x8000_0000u32 | ((std::mem::size_of::<RtcTime>() as u32) << 16)
+            | (0x70 << 8) | 0x09) as libc::c_ulong;
+        if unsafe { libc::ioctl(f.as_raw_fd(), req as _, &mut t) } != 0 { return 0; }
+        // dias desde epoch (algoritmo civil, sin libc mktime/TZ)
+        let (y, m, d) = (t.tm_year as i64 + 1900, t.tm_mon as i64 + 1, t.tm_mday as i64);
+        let yy = if m <= 2 { y - 1 } else { y };
+        let era = yy.div_euclid(400);
+        let yoe = yy - era * 400;
+        let mp = (m + 9) % 12;
+        let doy = (153 * mp + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let dias = era * 146097 + doe - 719468;
+        dias * 86400 + t.tm_hour as i64 * 3600 + t.tm_min as i64 * 60 + t.tm_sec as i64
+    }
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let candidato = epoch_rtc().max(epoch_guardado());
+    // Solo si es claramente posterior (RTC 2012 no gana a nada
+    // guardado) y no es un valor corrupto futuro lejano.
+    if candidato > ahora + 60 && candidato < 4_102_444_800 {
+        let tv = libc::timeval { tv_sec: candidato as _, tv_usec: 0 };
+        let rc = unsafe { libc::settimeofday(&tv, std::ptr::null()) };
+        log(&format!("hora restaurada a epoch {candidato} (antes {ahora}) rc={rc}"));
+    } else {
+        log(&format!("hora sin restaurar: sistema {ahora} candidato {candidato}"));
+    }
+}
+
+fn guardar_hora() {
+    if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        let _ = std::fs::write("/cache/android2rust/time-epoch", format!("{}\n", d.as_secs()));
+    }
+}
+
+// ---- Arranque del sistema (Launcher Éclair 2.0 + corpus) ----
 // ---- Arranque del sistema (launcher + corpus) ----
 
 /// Metadatos del paquete (etiqueta, icono, activities): basta
@@ -2422,7 +2527,7 @@ fn boot(
     vm.perform_activity_lifecycle(act, "onResume", 0)
         .map_err(|e| describe(&vm, &e))?;
     let _ = vm.refresh_adapters();
-    log("launcher arrancado en el Galaxy M11 (interactivo; runtimes en fondo)");
+    log("Launcher arrancado (interactivo; runtimes en fondo)");
     Ok((vm, rx, pending_total))
 }
 
@@ -2463,24 +2568,60 @@ fn error_framebuffer(msg: &str, width: usize, height: usize) -> Vec<u32> {
             cx += advance;
         }
     };
-    draw(
-        "Android2Rust M11: error",
-        12.0,
-        8.0,
-        20.0,
-        0xffff_ffff,
-        &mut px,
-    );
+    // Titulo segun panel: S3 mini golden 480x800, resto M11.
+    let title = if width <= 480 {
+        "Asteroid S3 mini: error"
+    } else {
+        "Android2Rust M11: error"
+    };
+    draw(title, 12.0, 30.0, 20.0, 0xffff_ffff, &mut px);
+    // Wrap medido con la fuente real: ninguna linea pasa del
+    // ancho nativo menos margenes (480 en el S3 mini), y las
+    // palabras largas (clases/metodos) se parten por caracteres.
+    let text_w = |text: &str, size: f32| -> f32 {
+        let scaled = font.as_scaled(PxScale::from(size * scale));
+        text.chars()
+            .map(|ch| scaled.h_advance(scaled.scaled_glyph(ch).id))
+            .sum()
+    };
+    let max_w = width as f32 - 24.0 * scale;
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for word in msg.split_whitespace() {
-        if cur.len() + word.len() > 34 && !cur.is_empty() {
-            lines.push(std::mem::take(&mut cur));
+        let mut rest = word;
+        loop {
+            let cand = if cur.is_empty() {
+                rest.to_string()
+            } else {
+                format!("{cur} {rest}")
+            };
+            if text_w(&cand, 15.0) <= max_w {
+                cur = cand;
+                break;
+            }
+            if !cur.is_empty() {
+                lines.push(std::mem::take(&mut cur));
+                continue;
+            }
+            // Palabra sola mas ancha que la pantalla: partirla.
+            let mut cut = 1usize;
+            while cut < rest.len()
+                && text_w(&rest[..rest.char_indices().nth(cut).map(|(i, _)| i).unwrap_or(rest.len())], 15.0) <= max_w
+            {
+                cut += 1;
+            }
+            let byte = rest
+                .char_indices()
+                .nth(cut.saturating_sub(1).max(1))
+                .map(|(i, _)| i)
+                .unwrap_or(rest.len());
+            let byte = if byte == 0 { rest.len() } else { byte };
+            lines.push(rest[..byte].to_string());
+            rest = &rest[byte..];
+            if rest.is_empty() {
+                break;
+            }
         }
-        if !cur.is_empty() {
-            cur.push(' ');
-        }
-        cur.push_str(word);
     }
     if !cur.is_empty() {
         lines.push(cur);
@@ -2489,7 +2630,7 @@ fn error_framebuffer(msg: &str, width: usize, height: usize) -> Vec<u32> {
         draw(
             line,
             12.0,
-            60.0 + i as f32 * 20.0,
+            72.0 + i as f32 * 20.0,
             15.0,
             0xff11_1111,
             &mut px,
@@ -2555,7 +2696,7 @@ fn saved_time_zone(data: &[u8]) -> Option<String> {
 }
 
 fn run() {
-    log(concat!("asteroid-rust init v", version!(), " para Galaxy M11 SM-M115F (PID 1 vivo, sistema completo en /data, rescate en cache)"));
+    log("asteroid-rust init (PID 1 vivo)");
     basic_mounts();
     start_firmware_helper();
     refresh_mount_cache();
@@ -2982,6 +3123,7 @@ fn run_launcher(mut fb: Framebuffer) {
     marker("04-cargando-launcher");
     let mut cpu = cpu::Cpu::start(Path::new("/sys/devices/system/cpu"), &log);
     // Arrancar también merece ir a tope.
+    restaurar_hora();
     let mut touch = Touch::open();
     let bridge = start_bridge();
     // Bootanimation Froyo mientras boot() termina de arrancar;
@@ -3074,7 +3216,7 @@ fn run_launcher(mut fb: Framebuffer) {
     let status_h = 35.0 * density_for_width(fb.width); // v26 wider UI bar
     // Barra de navegación: 64dp reservados abajo (v26, más
     // ancha); un arrastre que empieza en ella no hace scroll.
-    let nav_top = fb.height as f32 - 64.0 * density_for_width(fb.width);
+    let nav_top = fb.height as f32 - 24.0 * density_for_width(fb.width);
     // Batería real (v24): primer estado antes del primer frame
     // y refresco cada 2 s en el bucle.
     let mut battery_state: Option<Option<(u8, bool)>> = None;
@@ -3294,6 +3436,15 @@ fn run_launcher(mut fb: Framebuffer) {
                 }
             }
         }
+        {
+            static ULTIMA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seg = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs()).unwrap_or(0);
+            if seg > ULTIMA.load(std::sync::atomic::Ordering::Relaxed) + 60 {
+                ULTIMA.store(seg, std::sync::atomic::Ordering::Relaxed);
+                guardar_hora();
+            }
+        }
         let mut events = touch.poll(fb.width, fb.height);
         {
             let now = std::time::Instant::now();
@@ -3451,7 +3602,15 @@ fn run_launcher(mut fb: Framebuffer) {
                     let dy=nav_start.1-end_y;
                     let action=if dy>35.0*density_for_width(fb.width) {
                         vm.nav_gesture_up(nav_start.1 as i32,end_x as i32,end_y as i32,nav_start.2.elapsed().as_millis()).map(Some)
-                    } else { vm.nav_touch_up() };
+                    } else {
+                        // Un toque en la zona de gestos es de la app: si
+                        // panica, se vuelve al Launcher como en click_at.
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.nav_touch_up())).unwrap_or_else(|_| {
+                            log_sync("PANIC en un toque de abajo: recuperando al Launcher");
+                            let _ = vm.press_home();
+                            Ok(None)
+                        })
+                    };
                     match action {
                         Ok(Some(what)) => log_fast(&format!("navegación: {what}")),
                         Ok(None) => {}
@@ -3731,7 +3890,10 @@ fn run_launcher(mut fb: Framebuffer) {
             continue;
         }
         // Con el motor en marcha, la interfaz solo anota órdenes.
-        if gpu::ready() != asteroid_vm::record::recording() {
+        // host_recording, no recording: la VM puede pintar un
+        // fotograma en CPU si lleva Liquid Glass visible, y eso
+        // no es que el motor GPU se haya parado.
+        if gpu::ready() != asteroid_vm::record::host_recording() {
             asteroid_vm::record::set_recording(gpu::ready());
             vm.redraw();
         }
@@ -4010,11 +4172,20 @@ fn dry_run(script: &str) {
                 match (cpu, gpu) {
                     (Some(a), Some(b)) => {
                         let mut wire = Vec::new();
-                        let scene = b.scene().expect("anotado");
-                        let _ = record::Wire::default().frame(scene, &mut wire);
-                        let ok = [("", a.to_png()), ("-r", b.to_png())].iter().all(|(s, png)| std::fs::write(format!("{}{s}.png", words[1]), png).is_ok());
-                        let ok = ok && std::fs::write(format!("{}.ordenes", words[1]), &wire).is_ok();
-                        Ok(format!("{ok}: {} órdenes, {} capas, {} imágenes, {} KB", scene.ops.len(), scene.layers.len(), scene.textures.len(), wire.len() / 1024))
+                        // Con cristal visible no hay escena: el
+                        // fotograma va en CPU como imagen (v98).
+                        match b.scene() {
+                            None => {
+                                let ok = std::fs::write(format!("{}.png", words[1]), b.to_png()).is_ok();
+                                Ok(format!("{ok}: cristal en CPU, sin órdenes"))
+                            }
+                            Some(scene) => {
+                                let _ = record::Wire::default().frame(scene, &mut wire);
+                                let ok = [("", a.to_png()), ("-r", b.to_png())].iter().all(|(s, png)| std::fs::write(format!("{}{s}.png", words[1]), png).is_ok());
+                                let ok = ok && std::fs::write(format!("{}.ordenes", words[1]), &wire).is_ok();
+                                Ok(format!("{ok}: {} órdenes, {} capas, {} imágenes, {} KB", scene.ops.len(), scene.layers.len(), scene.textures.len(), wire.len() / 1024))
+                            }
+                        }
                     }
                     _ => Err("sin contenido".into()),
                 }
@@ -4041,6 +4212,7 @@ fn main() {
         }
     }
     first_signal();
+    eprintln!("[asteroid] montajes minimos hechos");
     std::panic::set_hook(Box::new(|info| {
         log(&format!("PANIC hook: {info}"));
     }));

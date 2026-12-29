@@ -46,7 +46,7 @@ impl Vm {
         let mut t: libc::timespec = unsafe { std::mem::zeroed() };
         // SAFETY: `t` es memoria nuestra.
         unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
-        t.tv_sec * 1_000_000_000 + t.tv_nsec
+        t.tv_sec as i64 * 1_000_000_000 + t.tv_nsec as i64
     }
 
     /// Un número de 64 bits en un objeto del sistema.
@@ -399,7 +399,7 @@ impl Vm {
         if !self.web_layer || self.is_locked() || self.power_menu || self.recents_open || self.shade_open
             || self.active_dialog.is_some() || self.active_menu.is_some() || self.search_dialog.is_some() { return 0; }
         let height = if self.services.last_render_height > 0 { self.services.last_render_height } else { self.display_height };
-        let nav = if self.nav_bar { gui::nav_bar_h() } else { 0 };
+        let nav = self.nav_inset();
         let keys = if self.keyboard_open() { gui::keyboard_h() } else { 0 };
         if (self.status_bar && y < gui::status_bar_h()) || y >= height - nav - keys { return 0; }
         fn walk(vm: &Vm, n: &gui::ViewNode, x: i32, y: i32) -> Option<u32> {

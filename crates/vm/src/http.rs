@@ -1,6 +1,6 @@
 //! Conexiones HTTP/1.1 de `URLConnection`: apertura (con proxy y TLS), lectura
 //! de una respuesta por sus propios límites y reutilización, como en Android.
-use super::android::{base64_decode, proxy_for_url, tcp_connect};
+use super::android::{base64_decode, proxy_auth_for_url, proxy_for_url, tcp_connect};
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
@@ -28,7 +28,7 @@ fn tls_config() -> std::sync::Arc<rustls::ClientConfig> {
     }).clone()
 }
 
-fn open(https: bool, host: &str, port: u16, proxy: &Option<(String, u16)>, connect_ms: i32, read: Duration) -> Result<Conn, String> {
+fn open(https: bool, host: &str, port: u16, proxy: &Option<(String, u16)>, proxy_auth: &Option<String>, connect_ms: i32, read: Duration) -> Result<Conn, String> {
     let mut tcp = match proxy {
         Some((ph, pp)) => tcp_connect(ph, *pp, connect_ms)?,
         None => tcp_connect(host, port, connect_ms)?,
@@ -37,7 +37,8 @@ fn open(https: bool, host: &str, port: u16, proxy: &Option<(String, u16)>, conne
     tcp.set_nodelay(true).ok();
     if https && proxy.is_some() {
         // CONNECT tunnel, then TLS end-to-end inside it.
-        let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\nProxy-Connection: close\r\n\r\n");
+        let auth = proxy_auth.as_ref().map(|a| format!("Proxy-Authorization: Basic {a}\r\n")).unwrap_or_default();
+        let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n{auth}Proxy-Connection: Keep-Alive\r\n\r\n");
         tcp.write_all(req.as_bytes()).map_err(|e| format!("proxy write: {e}"))?;
         let mut head = Vec::new();
         let mut byte = [0u8; 1];
@@ -162,20 +163,26 @@ pub(crate) fn exchange(url: &str, https: bool, host: &str, port: u16, method: &s
     let proxy = proxy_for_url(url);
     let read = if read_ms > 0 { Duration::from_millis(read_ms as u64) } else { Duration::from_secs(10) };
     let key = (https, host.to_string(), port);
-    let req = request(proxy.is_some(), proxy.is_some());
+    // Keep-alive también con proxy: un túnel CONNECT+TLS nuevo por
+    // recurso hace que proxy y servidor cierren peticiones sin
+    // responder (página sin CSS). La clave de reutilización incluye
+    // equipo y puerto, así un túnel nunca sirve para otro destino.
+    let req = request(proxy.is_some(), false);
+    let mut attempts = 0;
     loop {
-        let old = if proxy.is_some() { None } else {
+        attempts += 1;
+        let old = {
             let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
             idle.retain(|(_, since, _)| since.elapsed() < IDLE_TIME);
             idle.iter().rposition(|(k, _, _)| *k == key).map(|i| idle.remove(i).2)
         };
         let reused = old.is_some();
-        let mut conn = match old { Some(c) => { c.tcp.set_read_timeout(Some(read)).ok(); c } None => open(https, host, port, &proxy, connect_ms, read)? };
+        let mut conn = match old { Some(c) => { c.tcp.set_read_timeout(Some(read)).ok(); c } None => open(https, host, port, &proxy, &proxy_auth_for_url(url), connect_ms, read)? };
         let sent = conn.stream.write_all(&req).and_then(|_| conn.stream.flush());
         let got = match sent { Ok(()) => read_response(&mut *conn.stream, method == "HEAD"), Err(e) => Err((format!("write: {e}"), true)) };
         match got {
             Ok((r, again)) => {
-                if again && proxy.is_none() {
+                if again {
                     let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
                     if idle.len() >= MAX_IDLE { idle.remove(0); }
                     idle.push((key, Instant::now(), conn));
@@ -184,6 +191,10 @@ pub(crate) fn exchange(url: &str, https: bool, host: &str, port: u16, method: &s
             }
             // El servidor había cerrado la conexión guardada: con otra nueva.
             Err((_, true)) if reused => continue,
+            // Un proxy puede cerrar el túnel sin mandar ni un byte
+            // (respuesta vacía): un GET es idempotente, se reintenta
+            // con conexión nueva en vez de perder la página o su CSS.
+            Err((_, true)) if attempts < 4 && matches!(method, "GET" | "HEAD") => continue,
             Err((e, _)) => return Err(e),
         }
     }
@@ -199,7 +210,7 @@ pub fn download(url: &str, from: u64, sink: &mut dyn FnMut(u64, &[u8]) -> std::i
         let (host, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
         let (name, port) = match host.rsplit_once(':') { Some((h, p)) => (h, p.parse().map_err(|_| "puerto no válido")?), None => (host, if https { 443 } else { 80 }) };
         let proxy = proxy_for_url(&url);
-        let mut conn = open(https, name, port, &proxy, 0, Duration::from_secs(20))?;
+        let mut conn = open(https, name, port, &proxy, &proxy_auth_for_url(&url), 0, Duration::from_secs(20))?;
         let slash = if path.starts_with('/') { "" } else { "/" };
         let target = if proxy.is_some() && !https { url.clone() } else { format!("{slash}{path}") };
         let range = if from > 0 { format!("Range: bytes={from}-\r\n") } else { String::new() };

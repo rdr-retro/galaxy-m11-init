@@ -1,0 +1,12 @@
+[package]
+name = "asteroid-liquid-glass"
+version = "0.1.0"
+edition = "2021"
+description = "Liquid Glass interno de Asteroid: material de cristal del sistema, bajo consumo"
+license = "CC-BY-NC-SA-4.0"
+
+[dependencies]
+
+# Solo la demo de escritorio dibuja texto; el material no depende de nada.
+[dev-dependencies]
+ab_glyph = "0.2"

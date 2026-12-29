@@ -30,7 +30,7 @@ pub(crate) fn lenient() -> bool {
 /// Libraries with a Rust implementation of their JNI surface.
 /// "Loading" one of them succeeds; the natives it registers resolve in
 /// `jni_hle`.
-const HLE_LIBRARIES: &[&str] = &["superpack"];
+const HLE_LIBRARIES: &[&str] = &["superpack", "toby"];
 
 /// Android's public system libraries (NDK stable API). In ASTEROID the
 /// system they expose is the Rust VM itself, so loading them always
@@ -226,8 +226,31 @@ impl Vm {
     fn jni_hle(&mut self, class: &str, name: &str, sig: &str, args: &[u32]) -> Option<Result<Outcome, VmError>> {
         match class {
             "Lcom/facebook/superpack/AssetDecompressor;" => Some(self.superpack_native(name, sig, args)),
+            // Toby nav, el navegador por defecto: su Engine.render nativo
+            // lo sirve el motor web integrado de la VM (el mismo de
+            // Toby-webkit), sin libtoby.so en el APK del sistema.
+            "Les/raul/asteroid/navegador/Engine;" if name == "render" => {
+                Some(self.toby_render(args))
+            }
             _ => None,
         }
+    }
+
+
+    /// Toby nav `Engine.render(url, width, height)`: carga la página con
+    /// el motor integrado y devuelve el mismo JSON que el libtoby.so
+    /// standalone de Toby-webkit (árbol visual, formularios, densidad),
+    /// para que PageView pinte igual dentro de Asteroid.
+    fn toby_render(&mut self, args: &[u32]) -> Result<Outcome, VmError> {
+        let url = args.first().and_then(|h| self.string_value(*h)).unwrap_or("").to_string();
+        let width = args.get(1).copied().unwrap_or(360) as i32;
+        let height = args.get(2).copied().unwrap_or(780) as i32;
+        let result = toby_navigate(url, (width.max(1) as f32, height.max(1) as f32));
+        let json = match result {
+            Ok(json) => json,
+            Err(message) => format!("{{\"error\":{}}}", json_string(&message)),
+        };
+        Ok(Outcome::ReturnObject(self.alloc_string(&json)))
     }
 
     /// libsuperpack (Meta's archive of native libraries). Natives run as
@@ -458,4 +481,195 @@ mod tests {
         assert!(matches!(default_return("()Ljava/lang/String;"), Outcome::ReturnObject(0)));
         assert!(matches!(default_return("([B)Z"), Outcome::ReturnInt(0)));
     }
+}
+
+/// JSON string literal with the escapes org.json requires.
+fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_f32(v: f32) -> String {
+    if v.is_finite() { format!("{v}") } else { "0".into() }
+}
+
+fn json_f32s(values: &[f32]) -> String {
+    let items: Vec<String> = values.iter().map(|v| json_f32(*v)).collect();
+    format!("[{}]", items.join(","))
+}
+
+/// Serialise the styled visual tree exactly as Toby nav's PageView
+/// consumes it (same fields as the --paint protocol and libtoby.so).
+fn toby_visuals_json(page: &crate::web::Page) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for item in &page.visuals {
+        match item {
+            crate::web::Visual::Text(depth, text) => {
+                out.push(format!("[\"t\",{depth},{}]", json_string(text)));
+            }
+            crate::web::Visual::Choice(label, value, selected) => {
+                out.push(format!(
+                    "[\"c\",{},{},{selected}]",
+                    json_string(label),
+                    json_string(value)
+                ));
+            }
+            crate::web::Visual::Box {
+                depth, tag, style: s, url, label, kind, form, name, value,
+                view, polygons, media,
+            } => {
+                let g = &s.layout;
+                let dims = [
+                    s.width.unwrap_or(-1.), s.height.unwrap_or(-1.),
+                    g.width_pct.unwrap_or(-1.), g.height_pct.unwrap_or(-1.),
+                    g.min_width, g.max_width.unwrap_or(-1.),
+                    g.max_pct.unwrap_or(-1.), g.radius,
+                    g.line.unwrap_or(-1.),
+                    if s.border_style { s.border_width } else { 0. },
+                    g.gap, g.min_height,
+                ];
+                let flags: String = [
+                    s.bold, s.underline, s.strike, g.italic, g.pre,
+                    g.border_box, g.column, g.auto_margin[3],
+                    g.auto_margin[1], g.nowrap,
+                ].iter().map(|b| if *b { '1' } else { '0' }).collect();
+                let paths: Vec<String> = polygons.iter().map(|(fill, group)| {
+                    let groups: Vec<String> = group.iter().map(|points| {
+                        let flat: Vec<f32> = points.iter().flat_map(|(x, y)| [*x, *y]).collect();
+                        json_f32s(&flat)
+                    }).collect();
+                    format!("[{},[{}]]", *fill as i32, groups.join(","))
+                }).collect();
+                let opt = |v: Option<f32>| v.unwrap_or(-99999.);
+                let extra = [
+                    g.position as f32, opt(g.inset[0]), opt(g.inset[1]),
+                    opt(g.inset[2]), opt(g.inset[3]), opt(g.inset_pct[0]),
+                    opt(g.inset_pct[1]), opt(g.inset_pct[2]),
+                    opt(g.inset_pct[3]), g.opacity, g.hidden as u8 as f32,
+                    g.overflow_hidden as u8 as f32, opt(g.max_height),
+                    g.flex_grow, g.flex_shrink, g.align_self as f32,
+                    g.order as f32, g.z_index as f32,
+                    g.shadow.map_or(0., |sh| sh.0),
+                    g.shadow.map_or(0., |sh| sh.1),
+                    g.shadow.map_or(0., |sh| sh.2),
+                    g.translate.0, g.translate.1, g.translate_pct.0,
+                    g.translate_pct.1, g.wrap as u8 as f32, opt(g.min_pct),
+                    // Borde por lado [top, right, bottom, left].
+                    if s.border_style { s.border_widths[0] } else { 0. },
+                    if s.border_style { s.border_widths[1] } else { 0. },
+                    if s.border_style { s.border_widths[2] } else { 0. },
+                    if s.border_style { s.border_widths[3] } else { 0. },
+                ];
+                out.push(format!(
+                    "[\"b\",{depth},{},{},{},{},{},\"{flags}\",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},[{}],{},{},{},{}]",
+                    json_string(tag),
+                    json_string(&format!("{:?}", s.display)),
+                    json_string(&format!("{:?}", s.float)),
+                    json_string(&format!("{:?}", s.align)),
+                    json_f32(s.size),
+                    s.color as i32,
+                    s.background.unwrap_or(0) as i32,
+                    s.border_color as i32,
+                    g.fill.unwrap_or(s.color) as i32,
+                    json_f32s(&s.margin),
+                    json_f32s(&s.padding),
+                    json_f32s(&dims),
+                    g.justify, g.items, g.valign,
+                    json_string(url), json_string(label), json_string(kind),
+                    form.map_or(-1, |i| i as i64),
+                    json_string(name), json_string(value),
+                    json_f32s(view),
+                    paths.join(","),
+                    json_f32s(&extra),
+                    g.shadow.map_or(0, |sh| sh.3) as i32,
+                    json_string(&g.bg_image),
+                    json_string(media),
+                ));
+            }
+        }
+    }
+    format!("[{}]", out.join(","))
+}
+
+fn toby_display(page: crate::web::Page, url: &str) -> String {
+    // Android spans use UTF-16 indices, ASTEROID counts Unicode scalars.
+    let mut positions = vec![0usize];
+    for c in page.text.chars() {
+        positions.push(positions.last().unwrap() + c.len_utf16());
+    }
+    let at = |i: usize| positions[i.min(positions.len() - 1)];
+    let runs: Vec<String> = page.runs.iter().take(20000).map(|r| {
+        format!("[{},{},{},{},{},{},{}]", at(r.start), at(r.end),
+            r.color.unwrap_or(0xff202530) as i32,
+            json_f32(r.size.unwrap_or(16.0).clamp(9., 52.)),
+            r.bold, r.underline, r.strike)
+    }).collect();
+    let links: Vec<String> = page.links.iter().take(5000)
+        .filter(|(_, _, u)| u.starts_with("https://") || u.starts_with("http://"))
+        .map(|(a, b, u)| format!("[{},{},{}]", at(*a), at(*b), json_string(u)))
+        .collect();
+    let forms: Vec<String> = page.forms.iter().map(|f| {
+        let fields: Vec<String> = f.fields.iter()
+            .map(|(k, v)| format!("[{},{}]", json_string(k), json_string(v)))
+            .collect();
+        format!("[{},{},[{}]]", f.post, json_string(&f.action), fields.join(","))
+    }).collect();
+    format!(
+        "{{\"url\":{},\"title\":{},\"text\":{},\"runs\":[{}],\"links\":[{}],\"visuals\":{},\"forms\":[{}],\"density\":{},\"background\":{},\"scripts\":[{},{}]}}",
+        json_string(url), json_string(&page.title), json_string(&page.text),
+        runs.join(","), links.join(","), toby_visuals_json(&page),
+        forms.join(","), json_f32(page.density),
+        page.background.unwrap_or(0xffffffff) as i32,
+        page.scripts.0, page.scripts.1,
+    )
+}
+
+fn toby_navigate(mut url: String, viewport: (f32, f32)) -> Result<String, String> {
+    for _ in 0..6 {
+        let html = if url == "about:inicio" {
+            include_str!("../../../asteroid-apps/navegador/inicio.html").to_owned()
+        } else {
+            let res = crate::android::http_request("GET", &url, &[], &[], false, 5000, 15000)?;
+            let header = |key: &str| {
+                res.headers.iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map(|p| p.1.as_str()).unwrap_or("")
+            };
+            if matches!(res.status, 301 | 302 | 303 | 307 | 308) && !header("Location").is_empty() {
+                url = crate::web::resolve_url(&url, header("Location"));
+                continue;
+            }
+            if !(200..300).contains(&res.status) {
+                return Err(format!("HTTP {}", res.status));
+            }
+            let mime = header("Content-Type").to_string();
+            if !(mime.is_empty() || mime.starts_with("text/")
+                || mime.starts_with("application/xhtml+xml")) {
+                return Err("Este formato no es una página web".into());
+            }
+            crate::web::decode_html(&res.body, &mime)
+        };
+        let page = crate::web::render_with_scripts_viewport(&html, &url, 1., true, viewport);
+        if let Some(next) = &page.effects.navigation {
+            if next != &url && (next.starts_with("https://") || next.starts_with("http://")) {
+                url = next.clone();
+                continue;
+            }
+        }
+        return Ok(toby_display(page, &url));
+    }
+    Err("Demasiadas redirecciones".into())
 }

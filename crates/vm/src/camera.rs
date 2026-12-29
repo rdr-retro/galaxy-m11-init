@@ -141,6 +141,11 @@ impl Vm {
 
     /// `PackageManager.hasSystemFeature` de la cámara.
     pub(crate) fn camera_feature(&self, name: &str) -> Option<bool> {
+        // Liquid Glass interno de Asteroid (crates/liquid-glass): el sistema
+        // lo anuncia y la app lo pide; en Android normal la feature no está
+        // y la app cae a Material Design. Gancho aquí porque es el único
+        // sitio que responde hasSystemFeature sin tocar android.rs.
+        if name == "es.raul.asteroid.liquid_glass" { return Some(true); }
         let kind = name.strip_prefix("android.hardware.camera")?;
         let all = lenses();
         Some(match kind {

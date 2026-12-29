@@ -17,6 +17,8 @@ import android.widget.TextView;
 /** El escritorio dibujado y, encima, el campo de búsqueda del cajón. */
 class HomeLayout extends FrameLayout {
     private final HomeView mHome;
+    private final View mDockGlass;
+    private String mDockTag = "";
     private final EditText mSearch;
     private final float mDp;
     private int mTop;
@@ -26,6 +28,14 @@ class HomeLayout extends FrameLayout {
         mDp = getResources().getDisplayMetrics().density;
         mHome = new HomeView(context, this);
         addView(mHome, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        // Dock de cristal: la app solo marca el elemento y Asteroid lo
+        // compone por dentro (Liquid Glass del sistema). Transparente
+        // y sin toques: el dedo sigue siendo del escritorio.
+        mDockGlass = new View(context);
+        mDockGlass.setClickable(false);
+        mDockGlass.setFocusable(false);
+        mDockGlass.setVisibility(View.GONE);
+        addView(mDockGlass, new LayoutParams(0, 0));
         mSearch = new EditText(context);
         mSearch.setBackground(null);
         mSearch.setPadding(0, 0, 0, 0);
@@ -63,6 +73,28 @@ class HomeLayout extends FrameLayout {
 
     HomeView home() {
         return mHome;
+    }
+
+    /** Coloca el elemento de cristal sobre la caja del dock. */
+    void placeDockGlass(int left, int top, int width, int height) {
+        final LayoutParams p = (LayoutParams) mDockGlass.getLayoutParams();
+        if (p.width == width && p.height == height
+                && p.leftMargin == left && p.topMargin == top) return;
+        p.width = width;
+        p.height = height;
+        p.leftMargin = left;
+        p.topMargin = top;
+        mDockGlass.setLayoutParams(p);
+    }
+
+    /** Marca del dock (huecos de iconos y fundido); solo si cambia. */
+    void setDockGlass(String tag, boolean visible) {
+        if (!tag.equals(mDockTag)) {
+            mDockTag = tag;
+            mDockGlass.setTag(tag);
+        }
+        final int v = visible ? View.VISIBLE : View.GONE;
+        if (mDockGlass.getVisibility() != v) mDockGlass.setVisibility(v);
     }
 
     void styleSearch() {

@@ -242,6 +242,32 @@ pub fn idle_sleep(d: std::time::Duration) {
 }
 #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 pub(crate) mod native;
+#[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+pub(crate) mod native {
+    //! Stubs armv7 (S3 mini): sin enlazador nativo todavia; las apps
+    //! Java funcionan igual y el codigo nativo no se finge.
+    pub(crate) mod bionic_abi { pub(crate) fn release_flocks() -> usize { 0 } }
+    pub(crate) mod gil { pub fn is_vm_thread() -> bool { true } }
+    pub fn mutf8(units: &[u16]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for &u in units {
+            if u == 0 { out.extend_from_slice(&[0xC0, 0x80]); }
+            else if u < 0x80 { out.push(u as u8); }
+            else if u < 0x800 { out.push(0xC0 | (u >> 6) as u8); out.push(0x80 | (u & 0x3F) as u8); }
+            else { out.push(0xE0 | (u >> 12) as u8); out.push(0x80 | ((u >> 6) & 0x3F) as u8); out.push(0x80 | (u & 0x3F) as u8); }
+        }
+        out
+    }
+}
+#[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+impl Vm {
+    pub(crate) fn ndk_main_thread(&self) {}
+    pub(crate) fn ndk_tick(&mut self) -> bool { false }
+    pub(crate) fn surface_ready(&mut self, _holder: u32) -> bool { true }
+    pub(crate) fn native_activity_lifecycle(&mut self, _act: u32, _method: &str) -> Result<(), VmError> { Ok(()) }
+    pub(crate) fn native_touch(&mut self, _phase: u8, _x: i32, _y: i32) -> bool { false }
+}
+
 mod x509;
 mod object;
 pub use object::*;
@@ -274,6 +300,7 @@ pub mod crash;
 pub mod elems;
 mod gestures17;
 pub mod camera;
+mod liquid;
 mod dialogs17;
 mod layoutwatch17;
 mod photos17;
@@ -285,10 +312,12 @@ pub mod power;
 mod screen;
 pub use lock::{DIALER_PACKAGE, LOCK_PACKAGE};
 mod home;
-pub use home::{follows_system_theme, HOME_PACKAGE};
+pub use home::{follows_system_theme, HOME_PACKAGE, BROWSER_PACKAGE};
 mod sysapps;
 pub mod spaces;
 pub mod web17;
+pub(crate) mod web;
+pub(crate) mod compat;
 mod sparse;
 mod trust;
 mod apksig;
@@ -970,6 +999,8 @@ pub struct Vm {
     /// Navigation button under the finger: (button, press time,
     /// long press already fired).
     nav_press: Option<(gui::NavButton, std::time::Instant, bool)>,
+    /// Dónde se puso el dedo en la zona de gestos.
+    nav_press_at: (i32, i32),
     /// Recents panel currently open above the navigation bar.
     recents_open: bool,
     /// Android 2 power menu (long press on Power) and its choice.
@@ -1038,6 +1069,9 @@ pub struct Vm {
     last_frame_fingerprint: Option<u64>,
     last_frame_size: (usize, usize, u32),
     force_render: bool,
+    /// Último fotograma pintado en CPU por llevar cristal visible:
+    /// si el modo cambia, hay que redibujar aunque la huella no.
+    last_glass_cpu: bool,
     /// `postInvalidateOnAnimation` dentro de `onDraw`: otro fotograma
     /// después del que se está dibujando.
     next_frame: bool,
@@ -1426,6 +1460,7 @@ impl Vm {
             brightness_held: false,
             nav_bar: false,
             nav_press: None,
+            nav_press_at: (0, 0),
             recents_open: false,
             power_menu: false,
             power_action: None,
@@ -1467,6 +1502,7 @@ impl Vm {
             drawer_drag: None,
             drawer_canvas: None,
             force_render: true,
+            last_glass_cpu: false,
             next_frame: false,
             last_frame: None,
             fade_base: None,
@@ -2960,10 +2996,8 @@ impl Vm {
         self.switch_api_profile(self.api_profile.other())
     }
 
-    /// Enable the white navigation bar (back/home/recents) at the
-    /// bottom. SystemUI component of the port, enabled by the
-    /// host (galaxy-m11-init on the M11); app content is laid out
-    /// above it, never covered by it.
+    /// Enable gesture navigation: a line floating over the app at the
+    /// bottom, hidden on the launcher. It reserves no space.
     pub fn set_nav_bar(&mut self, on: bool) {
         self.nav_bar = on;
         if !on {
@@ -2974,6 +3008,11 @@ impl Vm {
 
     pub fn nav_bar(&self) -> bool {
         self.nav_bar
+    }
+
+    /// Sitio que se deja abajo a la línea de gestos: solo bajo el teclado.
+    pub(crate) fn nav_inset(&self) -> i32 {
+        if self.nav_bar && self.keyboard_open() { gui::nav_bar_h() } else { 0 }
     }
 
     pub fn recents_open(&self) -> bool {
@@ -3048,6 +3087,7 @@ impl Vm {
         match gui::nav_hit(x, y, self.last_render_width, height) {
             Some(btn) => {
                 self.nav_press = Some((btn, std::time::Instant::now(), false));
+                self.nav_press_at = (x, y);
                 self.force_render = true;
                 true
             }
@@ -3081,16 +3121,18 @@ impl Vm {
         Some(format!("inicio mantenido: recientes ({} apps)", self.recent_tasks.len()))
     }
 
-    /// Finger up: the tap action, unless a long press already ran.
+    /// Finger up without a swipe: the line floats over the app, so
+    /// the tap belongs to whatever is underneath.
     pub fn nav_touch_up(&mut self) -> Result<Option<String>, VmError> {
-        let Some((btn, _, fired)) = self.nav_press.take() else {
+        let Some((_, _, fired)) = self.nav_press.take() else {
             return Ok(None);
         };
         self.force_render = true;
         if fired {
             return Ok(Some("inicio mantenido: soltado".into()));
         }
-        self.press_nav_button(btn).map(Some)
+        let (x, y) = self.nav_press_at;
+        self.click_at(x, y)
     }
 
     /// Close the pending launch timing once a frame was drawn.
@@ -3589,8 +3631,10 @@ impl Vm {
 
     fn render_gui_inner(&mut self, width: usize, height: usize, force: bool) -> FrameState {
         let render_started = std::time::Instant::now();
+        let prev_glass_cpu = crate::record::glass_cpu_frame();
         let out = if !force && (self.power_covers(width, height) || self.charging_covers(width, height)) { FrameState::Unchanged }
             else { self.render_gui_inner_timed(width, height, force) };
+        crate::record::set_glass_cpu_frame(prev_glass_cpu);
         let out = self.overlay_charging(out);
         let out = self.overlay_power(out);
         self.profile("render_gui", render_started);
@@ -3611,6 +3655,9 @@ impl Vm {
         gui::set_density(self.density);
         self.advance_shade();
         if self.keyguard.is_some() {
+            // Bloqueo de reserva con cristal (reloj y tirador): CPU.
+            crate::record::set_glass_cpu_frame(true);
+            if !self.last_glass_cpu { self.force_render = true; self.last_glass_cpu = true; }
             // Lock screen over everything; background work keeps going.
             let _ = self.poll_system_services();
             self.last_render_width = width as i32;
@@ -3622,6 +3669,9 @@ impl Vm {
                 return FrameState::Unchanged;
             }
             let mut fb = gui::render_keyguard(width, height, kg, &self.status_state, &cards, dark);
+            if let Some(line) = liquid::take_lock_log() {
+                self.log_framework(line);
+            }
             fb.seal();
             self.keyguard_key = key;
             self.force_render = false;
@@ -3636,6 +3686,17 @@ impl Vm {
         material::set_dark(gui::lock_dark() && self.resource_provider.as_ref().and_then(|p| p.window_background_color())
             .is_some_and(|c| (c >> 16 & 0xff) + (c >> 8 & 0xff) + (c & 0xff) < 384));
         self.sync_screen();
+        // Cristal visible (dock, cortina, bloqueo, llamada, demo):
+        // este fotograma se pinta en CPU con píxeles y se presenta
+        // como imagen; sin cristal, la ruta GPU de órdenes de
+        // siempre, sin coste. En el M11 v97 el cristal se saltaba
+        // en grabación y el dock desaparecía (Raúl, 2026-12-28).
+        let glass_cpu = self.shade_fraction > 0.001 || liquid::tree_has_glass(self);
+        crate::record::set_glass_cpu_frame(glass_cpu);
+        if glass_cpu != self.last_glass_cpu {
+            self.last_glass_cpu = glass_cpu;
+            self.force_render = true;
+        }
         // Si la pantalla acaba de girar, el tamaño del anfitrión es el de antes.
         let (width, height) = if self.screen_rotated() { (self.display_width as usize, self.display_height as usize) } else { (width, height) };
         let locked = self.lock_app_shown();
@@ -3736,7 +3797,7 @@ impl Vm {
         // el árbol ya definitivo y lo que pintó cada vista en su sitio.
         let place = |vm: &mut Self| {
             if let Some(root) = vm.content_view.as_mut() {
-                gui::layout_system(root, width, height, &title, status_bar, nav_bar);
+                gui::layout_system(root, width, height, &title, status_bar);
             }
         };
         let t=std::time::Instant::now(); place(self); self.profile("render layout",t);
@@ -3783,28 +3844,50 @@ impl Vm {
         let t=std::time::Instant::now();
         let spare = self.old_frames.iter().position(|f| Arc::strong_count(f) == 1)
             .and_then(|i| Arc::into_inner(self.old_frames.swap_remove(i))).map_or_else(Vec::new, |f| f.pixels);
+        // Iconos fg (píldoras de bloqueo): fuera de la primera
+        // pasada para que el cristal muestree el fondo real, sin
+        // disco limpiado que se veía como sombra difuminada bajo
+        // el icono (Raúl, 2026-12-28). Se restauran tras pintar;
+        // el compositor los redibuja por encima del cristal.
+        let fg_src = liquid::take_fg_src(self);
         let Some(root) = self.content_view.as_ref() else {
+            liquid::restore_fg_src(self, fg_src);
             return FrameState::NoContent;
         };
         let mut fb = gui::draw_system(
             root, width, height, &title, toast.as_deref(),
             status_bar, &items, shade, &status_state,
-            nav_bar, recents_items.as_deref(), &mut canvases, spare,
+            recents_items.as_deref(), &mut canvases, spare,
         );
+        liquid::restore_fg_src(self, fg_src);
         if let Some(d) = self.drawer_drag {
             let content = self.obj_field(d.owner, "Landroid/widget/SlidingDrawer;", "mContent", "Landroid/view/View;");
             if let Some(img) = canvases.remove(&content).filter(|img| img.pixels.len() <= Self::MAX_DRAWER_CANVAS) {
                 self.drawer_canvas = Some((content, img));
             }
         }
-        self.recycle_canvases(canvases);
         self.profile("render tree",t);
+        // Liquid Glass interno: el sistema rellena los elementos que la
+        // app marcó (setTag "asteroid:liquid-glass") sobre el fondo ya
+        // dibujado, antes de los overlays del sistema. Los lienzos
+        // propios se reciclan después: la máscara de la forma que
+        // morfea (llamada) sale del alfa de su lienzo de este frame.
+        let shade_reveal = if status_bar && shade > 0.001 {
+            (shade.clamp(0.0, 1.0) * height as f32).round() as i32
+        } else {
+            0
+        };
+        liquid::composite(self, &mut fb, fingerprint, shade_reveal, &canvases);
+        self.recycle_canvases(canvases);
+        if let Some(line) = liquid::take_shade_log() {
+            self.log_framework(line);
+        }
         gui::draw_overlays_inset(
             &mut fb,
             dialog_item.as_ref(),
             menu_panel.as_ref(),
             keyboard,
-            if nav_bar { gui::nav_bar_h() } else { 0 },
+            if nav_bar { self.nav_inset() } else { 0 },
         );
         if let Some(q) = &search_query {
             gui::draw_search_bar(&mut fb, q);
@@ -3814,7 +3897,9 @@ impl Vm {
         if let Some(items) = &recents_items {
             gui::draw_recents(&mut fb, items);
         }
-        if nav_bar {
+        // En el inicio no se ve, para no molestar al dock; con la cortina
+        // tampoco, que tiene su propio tirador abajo.
+        if nav_bar && shade <= 0.001 && (!self.home_on_top() || self.recents_open) {
             gui::draw_nav_bar(&mut fb, self.nav_press.map(|(b, _, _)| b));
         }
         if locked {
@@ -3941,7 +4026,7 @@ impl Vm {
     }
 
     fn shade_height_px(&self) -> i32 {
-        (self.display_height - if self.nav_bar { gui::nav_bar_h() } else { 0 }).max(1)
+        self.display_height.max(1)
     }
 
     /// Asentarse abierta o cerrada desde donde esté (al soltar el dedo
@@ -4310,12 +4395,8 @@ impl Vm {
         } else {
             self.display_height
         };
-        // Menu/keyboard/dialog live above the navigation bar.
-        let height = if self.nav_bar {
-            full_height - gui::nav_bar_h()
-        } else {
-            full_height
-        };
+        // Con el teclado abierto, las teclas dejan sitio a la línea de gestos.
+        let height = full_height - self.nav_inset();
         if self.search_dialog.is_some() {
             if gui::search_go_hit(x, y, width) {
                 return self.submit_search();
@@ -4487,17 +4568,13 @@ impl Vm {
                 None => "menú de apagado: título".to_string(),
             }));
         }
-        // Navigation bar first: back/home/recents work over
-        // dialogs, menus, keyboard, shade and the recents panel.
+        // La zona de gestos no se queda los toques: ver nav_touch_up.
         if self.nav_bar {
             let height = if self.services.last_render_height > 0 {
                 self.services.last_render_height
             } else {
                 self.display_height
             };
-            if let Some(btn) = gui::nav_hit(x, y, self.last_render_width, height) {
-                return Ok(Some(self.press_nav_button(btn)?));
-            }
             if self.recents_open {
                 match gui::recents_hit(x, y, self.last_render_width, height, self.recent_tasks.len()) {
                     Some(gui::RecentsHit::Row(i)) => {

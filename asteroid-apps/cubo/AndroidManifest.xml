@@ -3,12 +3,11 @@
     android:versionCode="1" android:versionName="1.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
-    <application android:label="Cubo 3D" android:hasCode="false">
-        <activity android:name="android.app.NativeActivity" android:exported="true"
+    <application android:label="Cubo 3D" android:icon="@drawable/ic_cubo">
+        <activity android:name=".CuboActivity" android:exported="true"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="orientation|screenSize|keyboardHidden">
-            <meta-data android:name="android.app.lib_name" android:value="cubo" />
-            <intent-filter>
+                <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>

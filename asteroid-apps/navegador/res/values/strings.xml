@@ -1,7 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Navegador</string>
+    <string name="app_name">Toby nav</string>
     <string name="address">Buscar o escribir una dirección</string>
     <string name="back">Atrás</string>
     <string name="reload">Recargar</string>
+    <string name="home">Inicio</string>
+    <string name="menu_open">Abrir menú</string>
+    <string name="menu_close">Volver a la página</string>
+    <string name="settings">Ajustes</string>
+    <string name="forward">Adelante</string>
+    <string name="bookmarks">Marcadores</string>
+    <string name="tabs">Ver pestañas</string>
 </resources>

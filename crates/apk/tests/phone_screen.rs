@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 const W: usize = 720;
 const H: usize = 1560;
 /// Centros de la primera fila de teclas, las pestañas y la primera reciente.
-const ROW: i32 = 560;
-const NAV: i32 = 1366;
+const ROW: i32 = 656;
+const NAV: i32 = 1462;
 const FIRST: i32 = 290;
 
 /// `TEL_PNG=carpeta` guarda lo que se ve.

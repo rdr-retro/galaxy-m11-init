@@ -18,7 +18,7 @@ own=(
 )
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 file -b "$init" | grep -q "ARM aarch64.*statically linked" || { echo "$init no es aarch64 estático" >&2; exit 1; }
-strings -n 12 "$init" | grep "asteroid-rust init v$version para" > /dev/null || { echo "$init no es la v$version" >&2; exit 1; }
+strings -n 12 "$init" | grep "loop v$version:" > /dev/null || { echo "$init no es la v$version" >&2; exit 1; }
 mkdir "$work/apps"
 cp "$init" "$work/init"
 for a in "${own[@]}"; do cp "${a#*=}" "$work/apps/${a%%=*}"; done

@@ -342,9 +342,18 @@ pub struct Recorder {
 }
 
 thread_local! { static ON: Cell<bool> = const { Cell::new(false) }; }
+thread_local! { static GLASS_CPU: Cell<bool> = const { Cell::new(false) }; }
 /// En este hilo, las pantallas se anotan en vez de pintarse.
 pub fn set_recording(on: bool) { ON.set(on); }
-pub fn recording() -> bool { ON.get() }
+/// Lo que pidió el anfitrión (motor GPU en marcha en el M11).
+pub fn host_recording() -> bool { ON.get() }
+/// Este fotograma lleva Liquid Glass visible: se pinta en CPU con
+/// píxeles y el presentador lo sube como imagen (Scene::of), porque
+/// en modo grabación de órdenes no hay píxeles que componer y el
+/// cristal desaparecía en el M11 (v97, reporte de Raúl 2026-12-28).
+pub fn set_glass_cpu_frame(on: bool) { GLASS_CPU.set(on); }
+pub fn glass_cpu_frame() -> bool { GLASS_CPU.get() }
+pub fn recording() -> bool { ON.get() && !GLASS_CPU.get() }
 
 impl Recorder {
     fn new(width: usize, height: usize) -> Recorder {

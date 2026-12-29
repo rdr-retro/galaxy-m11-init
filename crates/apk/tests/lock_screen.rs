@@ -28,6 +28,15 @@ fn home() -> Vm {
     vm
 }
 
+/// Capturas de llamada simulada (sin llamada real) si CALL_PNG
+/// apunta a una carpeta: reposo y deslizando.
+fn shot(vm: &mut Vm, name: &str) {
+    let f = vm.render_gui(W, H).unwrap();
+    if let Ok(dir) = std::env::var("CALL_PNG") {
+        std::fs::write(format!("{dir}/{name}.png"), f.to_png()).unwrap();
+    }
+}
+
 fn run_for(vm: &mut Vm, ms: u64) {
     let end = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < end && vm.render_gui(W, H).is_some() {}
@@ -77,9 +86,13 @@ fn the_app_locks_unlocks_and_silences() {
     vm.set_lock_dark(true);
     vm.lock_screen();
     let dark = vm.render_gui(W, H).unwrap();
-    // Pestaña de desbloquear: contenedor primario de cada tema.
+    // Pestaña de desbloquear: de cristal desde el 2026-12-28, ya no
+    // el contenedor sólido de cada tema; el tema sí cambia el fondo
+    // que refracta.
     let at = 1290 * W + 20;
-    assert_eq!((light.pixels[at], dark.pixels[at]), (0xffc5_e7ff, 0xff00_4c6c));
+    assert_ne!(light.pixels[at], dark.pixels[at]);
+    assert_ne!(light.pixels[at], 0xffc5_e7ff);
+    assert_ne!(dark.pixels[at], 0xff00_4c6c);
     assert!(gui::lock_dark());
 }
 
@@ -98,6 +111,14 @@ fn a_call_opens_over_anything_and_goes_away() {
     assert!(vm.call_tick() && !vm.call_tick(), "avisa una sola vez");
     vm.render_gui(W, H).unwrap();
     assert!(on_call(&vm) && vm.is_locked());
+    // Tiradores y forma que morfea de cristal (orden de Raúl
+    // 2026-12-28): dos elementos y una máscara compuestos.
+    assert!(vm.framework_log_tail(400).iter().any(|l|
+        l.contains("Liquid Glass: 2 elemento(s) y 1 máscara(s)")),
+        "{:#?}", vm.framework_log_tail(12));
+    // Mismo estilo que bloqueo (orden de Raúl 2026-12-29):
+    // píldora alargada con gaussiano; captura en reposo.
+    shot(&mut vm, "liquid-glass-llamada");
     drag(&mut vm, 660, 120, true);
     assert_eq!(orders.try_iter().collect::<Vec<_>>(), [Order::HangUp(1)]);
     phone::set_call(None);
@@ -112,7 +133,18 @@ fn a_call_opens_over_anything_and_goes_away() {
     ring(2, CallState::Ringing);
     assert!(vm.call_tick());
     vm.render_gui(W, H).unwrap();
-    drag(&mut vm, 60, 600, true);
+    // Deslizando a mitad: captura y sigue hasta contestar.
+    vm.keyguard_touch(0, 60, 1320);
+    for i in 1..=4 {
+        vm.keyguard_touch(1, 60 + 300 * i / 4, 1320);
+        vm.render_gui(W, H);
+    }
+    shot(&mut vm, "liquid-glass-llamada-deslizando");
+    for i in 1..=4 {
+        vm.keyguard_touch(1, 360 + 240 * i / 4, 1320);
+        vm.render_gui(W, H);
+    }
+    vm.keyguard_touch(2, 600, 1320);
     assert_eq!(orders.try_iter().collect::<Vec<_>>(), [Order::Answer(2)]);
     ring(2, CallState::Talking);
     assert!(!vm.call_tick());
@@ -159,4 +191,25 @@ fn a_call_opens_over_anything_and_goes_away() {
     vm.call_tick();
     run_for(&mut vm, 300);
     assert!(vm.is_locked() && !on_call(&vm), "{} {:?} {:#?}", vm.is_locked(), vm.foreground_activity(), vm.framework_log_tail(14));
+}
+
+#[test]
+fn glass_survives_gpu_recording_mode() {
+    // M11 v97 (Raúl, 2026-12-28): con el motor GPU, la grabación de
+    // órdenes saltaba todo el cristal y el bloqueo salía blanquecino
+    // sin reloj ni tiradores. Con cristal visible el fotograma va
+    // en CPU con píxeles y se presenta como imagen.
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut vm = home();
+    asteroid_vm::record::set_recording(true);
+    vm.lock_screen();
+    let shot = vm.render_gui(W, H).unwrap();
+    asteroid_vm::record::set_recording(false);
+    assert!(shot.scene().is_none(), "con cristal no hay escena de órdenes");
+    assert_eq!(shot.pixels.len(), W * H);
+    assert!(vm.framework_log_tail(400).iter().any(|l| l.contains("Liquid Glass:")),
+        "{:#?}", vm.framework_log_tail(12));
+    // Ni velo blanco uniforme: el fondo y los dígitos se distinguen.
+    let colors: std::collections::HashSet<u32> = shot.pixels.iter().copied().collect();
+    assert!(colors.len() > 100, "pantalla blanquecina: {} colores", colors.len());
 }

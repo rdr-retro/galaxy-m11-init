@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/apk", "crates/arm", "crates/binder", "crates/bridge", "crates/dex", "crates/galaxy-m11-init", "crates/ota", "crates/power", "crates/vm"]
+members = ["crates/apk", "crates/arm", "crates/binder", "crates/bridge", "crates/dex", "crates/galaxy-m11-init", "crates/liquid-glass", "crates/ota", "crates/power", "crates/vm"]
 resolver = "2"
 exclude = ["vendor"]
 

@@ -4,6 +4,10 @@
     android:versionCode="1"
     android:versionName="1.0">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="37" />
+    <!-- Liquid Glass del sistema (dock): opcional, en Android normal
+         no existe y el dock se dibuja como siempre. -->
+    <uses-feature android:name="es.raul.asteroid.liquid_glass"
+        android:required="false" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
